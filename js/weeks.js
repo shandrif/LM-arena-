@@ -106,7 +106,7 @@
         if (tab !== 'discussion' && !/^cu_/.test(tab)) {
           const recs = (await base.all('datasets')).filter((r) => r.dept === tab); const here = new Set(); const before = new Map();
           recs.forEach((r) => { const w = recWeek(r); const k = r.type || ''; if (w === W.selected) here.add(k); else if (w !== REF && w < W.selected && (!before.has(k) || w > before.get(k))) before.set(k, w); });
-          const missing = [...before].filter(([k]) => !here.has(k));
+          const opt = (LM.depts && LM.depts[tab] && LM.depts[tab].optional) || []; const missing = [...before].filter(([k]) => !here.has(k) && !opt.includes(k));
           if (missing.length) {
             const lastWk = missing.map(([, w]) => w).sort().pop(); const names = missing.map(([k]) => (k ? pretty(k) : null)).filter(Boolean);
             text = here.size ? `Still missing this week: ${names.join(', ') || 'this tab’s file'}. (Last uploaded in week ${label(lastWk)}; open it from the Week box.)` : `Week ${label(W.selected)} is empty here: upload this week’s file${names.length > 1 ? 's' : ''} below. Last week’s ${names.length ? names.join(', ') : 'file'} ${names.length > 1 ? 'are' : 'is'} saved under week ${label(lastWk)}.`;

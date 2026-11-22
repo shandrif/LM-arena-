@@ -306,8 +306,8 @@
     const pv = byDom(dpv), cv = byDom(dc); const cats = [...new Set([...Object.keys(pv), ...dom])].sort((a, b) => a - b);
     const money = (v) => (iraq ? 'SAR ' : '£') + big(v);
     D.blocks.push({ slide: 1, title: `${market}: net sales ${word(m0.pct)} ${Math.abs(m0.pct).toFixed(1)}% to ${money(m0.curr)} (${cur.label} vs ${prev.label})`, kind: 'chart', chart: CH(`Daily net sales by day of the month (${cn})`, 'bar', 'col', cats, [{ name: prev.label, values: cats.map((k) => (pv[k] ? fx(pv[k].net) : null)) }, { name: cur.label, values: cats.map((k) => (cv[k] ? fx(cv[k].net) : null)) }]), src: 'excel' });
-    const tt = `${market}: transactions ${word(m1.pct)} ${Math.abs(m1.pct).toFixed(1)}%; average per cheque ${word(m2.pct)} ${Math.abs(m2.pct).toFixed(1)}%`;
-    D.blocks.push({ slide: 2, title: tt, kind: 'chart', chart: CH('Transactions by day of the month', 'bar', 'col', cats, [{ name: prev.label, values: cats.map((k) => (pv[k] ? pv[k].tr : null)) }, { name: cur.label, values: cats.map((k) => (cv[k] ? cv[k].tr : null)) }]), src: 'excel' }, { slide: 2, title: tt, kind: 'chart', chart: CH(`Average per cheque by day of the month (${cn})`, 'line', '', cats, [{ name: prev.label, values: cats.map((k) => (pv[k] && pv[k].tr ? r2(pv[k].net / pv[k].tr) : null)) }, { name: cur.label, values: cats.map((k) => (cv[k] && cv[k].tr ? r2(cv[k].net / cv[k].tr) : null)) }]), src: 'excel' });
+    const tt = `${market}: transactions ${word(m1.pct)} ${Math.abs(m1.pct).toFixed(1)}% (${cur.label} vs ${prev.label})`, ta = `${market}: average per cheque ${word(m2.pct)} ${Math.abs(m2.pct).toFixed(1)}% (${cur.label} vs ${prev.label})`;
+    D.blocks.push({ slide: 2, title: tt, kind: 'chart', chart: CH('Transactions by day of the month', 'bar', 'col', cats, [{ name: prev.label, values: cats.map((k) => (pv[k] ? pv[k].tr : null)) }, { name: cur.label, values: cats.map((k) => (cv[k] ? cv[k].tr : null)) }]), src: 'excel' }, { slide: 2, title: ta, kind: 'chart', chart: CH(`Average per cheque by day of the month (${cn})`, 'line', '', cats, [{ name: prev.label, values: cats.map((k) => (pv[k] && pv[k].tr ? r2(pv[k].net / pv[k].tr) : null)) }, { name: cur.label, values: cats.map((k) => (cv[k] && cv[k].tr ? r2(cv[k].net / cv[k].tr) : null)) }]), src: 'excel' });
     // week by week (days 1–7, 8–14, 15–21, …) — both months
     const wkNo = (d) => Math.floor((+d.date.slice(8) - 1) / 7); const nW = Math.ceil(Math.max(...dc.map((d) => +d.date.slice(8)), 1) / 7); const W1 = [];
     for (let i = 0; i < nW; i++) { const a = tot(dpv.filter((d) => wkNo(d) === i)), b = tot(dc.filter((d) => wkNo(d) === i)); W1.push({ lab: `Week ${i + 1} (${i * 7 + 1}–${Math.min(i * 7 + 7, +cur.end.slice(8))})`, a, b }); }
@@ -523,7 +523,7 @@
   }
   function overviewPage3(P, issues) {
     const W = P.w; const rowsP = rowsOf(P.items, 3); const sub = rowsP[1] ? joinRun(rowsP[1].items) : ''; const notes = [];
-    const left = P.items.filter((i) => i.x < 300 && i.y > 130); const LAB = /^(UPCOMING|COMPLETED|ONGOING|NEW\s*·\s*ACTIVE|ACTIVE|NEW)$/i; const lines = rowsOf(left, 3).map((r) => ({ y: r.y, t: joinRun(r.items).trim() })); const cards = []; let c = null;
+    const left = P.items.filter((i) => i.x < 300 && i.y > 130); const LAB = /^(UPCOMING|COMPLETED|ONGOING|NEW\s*·\s*ACTIVE|ACTIVE|NEW|NEXT(\s*·\s*[\w ]+)?|OPEN\s+[A-Z–-]+|ORDERS?|CLOSED|PAUSED|ON HOLD)$/i; const lines = rowsOf(left, 3).map((r) => ({ y: r.y, t: joinRun(r.items).trim() })); const cards = []; let c = null;
     lines.forEach((l) => { if (LAB.test(l.t)) { c = { label: l.t.toUpperCase(), lines: [] }; cards.push(c); } else if (c) c.lines.push(l.t); });
     cards.forEach((k) => notes.push(`${k.label} · ${k.lines[0] || ''}${k.lines.length > 1 ? ' — ' + k.lines.slice(1).join(' · ') : ''}`));
     // photo captions: a heading with its caption under it
@@ -560,9 +560,14 @@
     D.template = 'sales-overview'; D.title = 'HM Weekly Event Report'; D.subtitle = p1.sub.replace(/\s+/g, ' ');
     // insights: same sentences the earlier event report produced
     const total = sum(E, (e) => e.net); const top = E.slice().sort((a, b) => b.net - a.net)[0]; const free = E.filter((e) => !e.net && e.cups); const freeCups = sum(free, (e) => e.cups); const hiAvg = E.filter((e) => e.avg).sort((a, b) => b.avg - a.avg)[0];
-    D.insights = []; if (top && total) D.insights.push(`${((top.net / total) * 100).toFixed(2)}% of net sales came from one event: ${top.name} (SAR ${fmt(top.net, 2)} over ${top.days} days).`);
-    if (freeCups) D.insights.push(`${fmt(freeCups)} cups served at zero-revenue complimentary events (${free.map((e) => e.name).join(', ')}).`);
-    if (hiAvg && top && top.avg) D.insights.push(`${hiAvg.avg.toFixed(2)} SAR average check at ${hiAvg.name} — the highest of any event, ${Math.round((hiAvg.avg / top.avg - 1) * 100)}% above ${top.name}.`);
+    // the highlight cards printed under the event table (big figure + caption beside it), read as written
+    const hl = (() => { const its = (pages[0].items || []).filter((i) => i.s && i.s.trim()); const foot = its.filter((i) => /^\*|^total$/i.test(i.s.trim())).map((i) => i.y); if (!foot.length) return []; const y0 = Math.max(...foot) + 2;
+      const low = its.filter((i) => i.y > y0 && !/^\d{1,2}$/.test(i.s.trim())); const vals = low.filter((i) => /^(SAR\s*)?[\d,.]+%?(\s+[a-z]+)?$/i.test(i.s.trim()) && low.some((c) => c !== i && c.x > i.x && c.x - i.x < 200 && Math.abs(c.y - i.y) <= 20 && /[a-z]/i.test(c.s))).sort((a, b) => a.x - b.x);
+      return vals.map((v, k) => { const x1 = vals[k + 1] ? vals[k + 1].x : 1e9; const cap = low.filter((c) => c !== v && c.x > v.x && c.x < x1 && Math.abs(c.y - v.y) <= 20).sort((a, b) => a.y - b.y || a.x - b.x).map((c) => c.s.trim()).join(' ').replace(/\s+/g, ' '); return cap ? `${v.s.trim()} ${cap}` : null; }).filter(Boolean); })();
+    D.highlights = hl;
+    D.insights = [...hl]; const said = (n) => hl.some((t) => t.includes(n)); if (top && total && !said(((top.net / total) * 100).toFixed(2))) D.insights.push(`${((top.net / total) * 100).toFixed(2)}% of net sales came from one event: ${top.name} (SAR ${fmt(top.net, 2)} over ${top.days} days).`);
+    if (freeCups && !said(fmt(freeCups))) D.insights.push(`${fmt(freeCups)} cups served at zero-revenue complimentary events (${free.map((e) => e.name).join(', ')}).`);
+    if (hiAvg && top && top.avg && !said(hiAvg.avg.toFixed(2))) D.insights.push(`${hiAvg.avg.toFixed(2)} SAR average check at ${hiAvg.name} — the highest of any event, ${Math.round((hiAvg.avg / top.avg - 1) * 100)}% above ${top.name}.`);
     const pg1 = flat(pages, 0); if (top && total && !pg1.includes(((top.net / total) * 100).toFixed(2))) issues.push(I('warn', `Page 1 does not show ${((top.net / total) * 100).toFixed(2)}% of net sales for ${top.name} — the highlight card may disagree with the table.`));
     if (hiAvg && !pg1.includes(hiAvg.avg.toFixed(2))) issues.push(I('warn', `Page 1 does not show the highest average check (${hiAvg.avg.toFixed(2)}, ${hiAvg.name}).`)); if (freeCups && !pg1.includes(fmt(freeCups))) issues.push(I('warn', `Page 1 does not show ${fmt(freeCups)} complimentary cups.`));
     // checks the PDF does not make for itself
