@@ -10,6 +10,8 @@
     audit: { label: 'Roasting factory audit', hint: 'Audit summary and non-conformities' },
     visits: { label: 'ROM & AM store visits', hint: 'Visit targets and geo compliance' },
     wifi: { label: 'Branch WiFi status', hint: 'WIFI report' },
+    tasting: { label: 'Beverage tasting', hint: 'Daily beverage quality checklist – all branches' },
+    water: { label: 'Water & coffee TDS', hint: 'Water TDS, water pH, coffee TDS by branch' },
   };
   const MON = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
   const pad = (n) => String(n).padStart(2, '0');
@@ -62,6 +64,9 @@
   function detect(wb) {
     const names = wb.SheetNames.map(norm);
     const hasText = (re, maxSheets = 3) => wb.SheetNames.slice(0, maxSheets).some((n) => rows(wb, n).slice(0, 60).some((r) => (r || []).some((v) => typeof v === 'string' && re.test(v))));
+    const hdr = (re1, re2) => wb.SheetNames.slice(0, 3).some((n) => rows(wb, n).slice(0, 10).some((r) => (r || []).some((v) => re1.test(norm(v))) && (r || []).some((v) => re2.test(norm(v)))));
+    if (hasText(/beverage quality checklist/i) || hdr(/^hibiscus$/, /^espresso$/)) return 'tasting';
+    if (hdr(/^watertds$/, /^phlevel$|^ph$/)) return 'water';
     if (names.includes('weeklytrend') || wb.SheetNames.some((n) => rows(wb, n).slice(0, 5).some((r) => (r || []).some((v) => norm(v) === 'qualitycomplaints')))) return 'trend';
     if (hasText(/quality inspections? points|pending capa/i) || names.includes('coo')) return 'coo';
     if (hasText(/factory audit|audit overview|roasting audit checklist/i)) return 'audit';
@@ -282,7 +287,59 @@
     return { issues, start: asOf, end: asOf, data: { rows: out } };
   }
 
-  const PARSERS = { trend: parseTrend, coo: parseCOO, audit: parseAudit, visits: parseVisits, wifi: parseWifi };
+  // "November 14-20 2026" / "Nov 14-20" / "Nov 28 - Dec 4"
+  function monthRange(t, yearHint) {
+    const m = /([A-Za-z]{3,9})\s*(\d{1,2})\s*[-–]\s*(?:([A-Za-z]{3,9})\s*)?(\d{1,2})(?:\D{0,6}(20\d\d))?/.exec(String(t || '')); if (!m || monthOf(m[1]) < 0) return null;
+    const y = m[5] ? +m[5] : yearHint; const m1 = monthOf(m[1]) + 1, m2 = m[3] && monthOf(m[3]) >= 0 ? monthOf(m[3]) + 1 : m1; return { start: iso(m2 < m1 ? y - 1 : y, m1, +m[2]), end: iso(y, m2, +m[4]) };
+  }
+  const yearOf = (name) => +((/(20\d\d)/.exec(name) || [])[1] || new Date().getFullYear());
+  const ST = { okay: 'Okay', 'not okay and fixed': 'Not okay and fixed', 'not fixed': 'Not fixed', 'not checked': 'Not checked', 'not available': 'Not available' };
+  function parseTasting(wb, name, ov) {
+    const issues = []; const sn = wb.SheetNames[0]; const g = rows(wb, sn);
+    const hr = g.findIndex((r) => (r || []).some((v) => norm(v) === 'code') && (r || []).some((v) => /^branch/.test(norm(v)))); if (hr < 0) { issues.push(I('error', 'Header row (Code / Branch Name / Area Manager) not found.')); return { issues, data: { rows: [] } }; }
+    const H = g[hr].map((v) => txt(v)); const ci = (re) => H.findIndex((v) => re.test(norm(v))); const cCode = ci(/^code$/), cBr = ci(/^branch/), cAm = ci(/^areamanager/), cOk = ci(/^okay$/), cRem = ci(/^remark/);
+    const prods = []; for (let c = cAm + 1; c < cOk; c++) if (H[c]) prods.push({ c, name: H[c] }); if (!prods.length) issues.push(I('error', 'No drink columns found between “Area Manager” and “Okay”.'));
+    const cnt = { Okay: cOk, 'Not okay and fixed': ci(/^notokayandfixed$/), 'Not fixed': ci(/^notfixed$/), 'Not checked': ci(/^notchecked$/), 'Not available': ci(/^notavailable$/) };
+    const out = []; let sumR = -1; for (let r = hr + 1; r < g.length; r++) { const x = g[r] || []; if (/summary/i.test(txt(x[0]))) { sumR = r; break; } if (!txt(x[cCode]) && !txt(x[cBr])) continue;
+      const res = {}; prods.forEach((p) => { const v = txt(x[p.c]); res[p.name] = v ? ST[v.toLowerCase().replace(/\s+/g, ' ').trim()] || v : ''; });
+      const counts = {}; Object.entries(cnt).forEach(([k, c]) => { counts[k] = c >= 0 ? +x[c] || 0 : null; });
+      const own = {}; Object.keys(cnt).forEach((k) => (own[k] = Object.values(res).filter((v) => v === k).length));
+      Object.keys(cnt).forEach((k) => { if (counts[k] != null && counts[k] !== own[k]) issues.push(I('warn', `${txt(x[cCode])} ${txt(x[cBr])}: the “${k}” count says ${counts[k]} but the drinks show ${own[k]}.`)); });
+      const blank = Object.values(res).filter((v) => !v).length; const unk = Object.values(res).filter((v) => v && !Object.values(ST).includes(v)); if (unk.length) issues.push(I('warn', `${txt(x[cCode])}: unknown status “${unk[0]}”.`));
+      out.push({ no: x[0], code: txt(x[cCode]).toUpperCase(), branch: txt(x[cBr]), am: cAm >= 0 ? txt(x[cAm]) : '', res, counts: own, blank, remarks: cRem >= 0 ? txt(x[cRem]) : '', notTasted: blank === prods.length });
+      if (blank && blank < prods.length) issues.push(I('info', `${txt(x[cCode])} ${txt(x[cBr])}: ${blank} drink(s) left blank (${prods.filter((p) => !res[p.name]).map((p) => p.name).join(', ')}).`)); }
+    // the sheet's own summary by product
+    const summary = {}; if (sumR >= 0) for (let r = sumR + 1; r < Math.min(g.length, sumR + 8); r++) { const x = g[r] || []; const k = ST[txt(x[0]).toLowerCase().replace(/\s+/g, ' ').trim()]; if (!k) continue; summary[k] = {}; prods.forEach((p) => { summary[k][p.name] = +x[p.c] || 0; const own = out.filter((o) => o.res[p.name] === k).length; if (summary[k][p.name] !== own) issues.push(I('warn', `Summary by product, ${p.name} “${k}”: the sheet says ${summary[k][p.name]} but the branch rows give ${own}.`)); }); }
+    else issues.push(I('info', 'No “Summary by product” block found; the summary is calculated from the branch rows.'));
+    const nt = out.filter((o) => o.notTasted); if (nt.length) issues.push(I('info', `${nt.length} branch(es) have no results: ${nt.map((o) => `${o.code} ${o.branch}${o.remarks ? ' (' + o.remarks + ')' : ''}`).join(', ')}.`));
+    let per = monthRange(name, yearOf(name)); const dc = findCell(g, /^date:?$/i); const dv = dc ? nextVal(g, dc[0], dc[1]) : null; const dIso = dv instanceof Date ? dv.toISOString().slice(0, 10) : typeof dv === 'number' ? new Date(Date.UTC(1899, 11, 30) + dv * 86400000).toISOString().slice(0, 10) : null;
+    if (ov && ov.asOf && ov.asOf.date) per = { start: addDays(ov.asOf.date, -6), end: ov.asOf.date };
+    if (!per) issues.push(I('error', 'The week could not be read from the file name. Enter the last day of the week below.', { type: 'asOf', id: 'date', kind: 'date', label: 'Use this date' }));
+    else if (dIso && (dIso < per.start || dIso > per.end)) issues.push(I('info', `The sheet’s “Date” cell says ${dIso}, outside ${per.start} → ${per.end} from the file name; the file name’s week is used.`));
+    return { issues, start: per && per.start, end: per && per.end, data: { products: prods.map((p) => p.name), rows: out, summary, sheetDate: dIso, title: txt((g[0] || [])[0]) } };
+  }
+  function parseWater(wb, name, ov) {
+    const issues = []; const sn = wb.SheetNames.find((n) => rows(wb, n).slice(0, 10).some((r) => (r || []).some((v) => norm(v) === 'watertds'))) || wb.SheetNames[0]; const g = rows(wb, sn);
+    const hr = g.findIndex((r) => (r || []).some((v) => norm(v) === 'watertds')); const H = (g[hr] || []).map((v) => txt(v)); const ci = (re) => H.findIndex((v) => re.test(norm(v)));
+    const c = { br: ci(/^branch/), w: ci(/^watertds$/), mn: ci(/^min.*coffeetds|coffeetds.*min/), mx: ci(/^max.*coffeetds|coffeetds.*max/), ph: ci(/^ph/), gs: ci(/ground|grind/) };
+    const nv = (v) => (v == null || String(v).trim() === '' || /^[-–]$/.test(String(v).trim()) ? null : isFinite(+v) ? +v : null);
+    const out = []; for (let r = hr + 1; r < g.length; r++) { const x = g[r] || []; const b = txt(x[c.br]); if (!b) continue; const [bn, ...rest] = String(x[c.br]).split(/\n/).map((t) => t.trim()).filter(Boolean);
+      const o = { branch: bn, area: rest.join(' '), water: nv(x[c.w]), min: nv(x[c.mn]), max: nv(x[c.mx]), ph: nv(x[c.ph]), ground: c.gs >= 0 ? txt(x[c.gs]) : '', flags: [] };
+      if ([o.water, o.min, o.max, o.ph].every((v) => v == null)) o.flags.push('No readings (blank or “-”)');
+      if (o.ph === 0) { o.flags.push('pH entered as 0 (not measured?)'); o.ph = null; o.phZero = true; }
+      if (o.min === 0) { o.flags.push('Minimum coffee TDS entered as 0'); o.min = null; } if (o.max === 0) { o.flags.push('Maximum coffee TDS entered as 0'); o.max = null; }
+      if (o.max != null && o.max > 3) { o.flags.push(`Maximum coffee TDS ${o.max} looks ${o.max > 10 ? "like a typo" : "out of range"} (other readings are 1–2)`); o.maxBad = true; } if (o.min != null && o.min > 3) { o.flags.push(`Minimum coffee TDS ${o.min} looks out of range (other readings are 1–2)`); o.minBad = true; }
+      if (o.min != null && o.max != null && !o.maxBad && !o.minBad && o.min > o.max) o.flags.push(`Minimum coffee TDS (${o.min}) is higher than the maximum (${o.max})`);
+      out.push(o); }
+    out.forEach((o) => { if (o.flags.length) issues.push(I('info', `${o.branch}: ${o.flags.join('; ')}.`)); });
+    const fl = out.filter((o) => o.flags.length).length; if (fl) issues.unshift(I('warn', `${fl} of ${out.length} branches have readings to check (blank, 0 or impossible values). They are listed below and marked in the table.`));
+    if (c.gs < 0) issues.push(I('info', 'The file name mentions coffee ground size, but the sheet has no ground-size column.'));
+    let per = monthRange(sn, yearOf(name)) || monthRange(name, yearOf(name)); if (ov && ov.asOf && ov.asOf.date) per = { start: addDays(ov.asOf.date, -6), end: ov.asOf.date };
+    if (!per) issues.push(I('error', 'The week could not be read from the sheet name or file name. Enter the last day of the week below.', { type: 'asOf', id: 'date', kind: 'date', label: 'Use this date' }));
+    else issues.push(I('info', `Week taken from the sheet name “${sn}”: ${per.start} → ${per.end}.`));
+    return { issues, start: per && per.start, end: per && per.end, data: { rows: out, sheet: sn } };
+  }
+  const PARSERS = { trend: parseTrend, coo: parseCOO, audit: parseAudit, visits: parseVisits, wifi: parseWifi, tasting: parseTasting, water: parseWater };
 
   /** Full pipeline for one file. ov.type forces a type. */
   function analyze(wb, name, ov, template, existing, hash, allSets) {
