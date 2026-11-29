@@ -21,7 +21,7 @@
       const prevOf = (t) => { const c = cur(t); return c ? of(t).find((s) => s.end < c.end) || null : null; };
       const picker = (t) => { const l = of(t); return l.length > 1 ? h('select', { class: 'sel', onchange: (e) => { sel[t] = e.target.value; draw(); } }, l.map((s) => h('option', { value: s.id, selected: s.id === cur(t).id }, t === 'calendar' ? s.fileName : (s.start === s.end ? s.end : `${s.start} → ${s.end}`)))) : null; };
       const refDate = () => { const r = [...of('london'), ...of('iraq')].map((s) => s.end).sort().pop(); return r || new Date().toISOString().slice(0, 10); };
-      async function nepList() { const all = (await LM.db.all('datasets')).filter((d) => d.dept === 'nep').sort((a, b) => (a.end < b.end ? 1 : -1)); if (!all[0]) return null; const c = LM.nep.compute(all[0]); return c ? c.list.filter((s) => !s.opened) : null; }
+      async function nepList() { const all = (await LM.db.all('datasets')).filter((d) => d.dept === 'nep' && d.type !== 'maintenance').sort((a, b) => (a.end < b.end ? 1 : -1)); if (!all[0]) return null; const c = LM.nep.compute(all[0]); return c ? c.list.filter((s) => !s.opened) : null; }
 
       const allIntl = async () => (await (LM.dbRaw || LM.db).all('datasets')).filter((d) => d.dept === 'international'); // every saved week, so last week's figures can be compared with this deck
       /* ---------- upload (any mix of .pptx and .pdf) ---------- */
