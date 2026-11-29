@@ -312,6 +312,7 @@
     ov = ov || {}; existing = existing || []; template = template || {}; const issues = []; let slides;
     try { slides = preSlides || (await LM.pptx.read(buf)); } catch (e) { return { ds: null, issues: [I('error', `“${name}” could not be read as a PowerPoint (.pptx) file (${e.message}). Old .ppt files must be saved as .pptx first.`)] }; }
     if (!slides.length) return { ds: null, issues: [I('error', 'The presentation has no slides.')] };
+    if (LM.trainingSummary && LM.trainingSummary.is(slides)) return LM.trainingSummary.analyze(slides, name, ov, existing, hash);
     const D = { slides: slides.map((s) => ({ n: s.n, title: s.title, notes: s.notes, pics: s.pics, items: s.items })) };
     const per = parsePeriod(slides, name); if (per) D.period = per;
     const wnFile = /W(\d{1,2})/i.exec(name); D.weekNo = wnFile ? +wnFile[1] : per && per.weekNo ? per.weekNo : null;
