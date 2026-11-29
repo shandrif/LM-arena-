@@ -28,7 +28,8 @@
 
       async function upload(file) {
         let rf; try { rf = await LM.readBinary(file); } catch (e) { return LM.say(e.message); }
-        if (!/\.pptx$/i.test(file.name)) return LM.say('Please upload the weekly report as a PowerPoint (.pptx). Old .ppt files must be saved as .pptx first.');
+        if (LM.trainingReport && LM.trainingReport.isXlsx(file.name)) return uploadReport(rf);
+        if (!/\.pptx$/i.test(file.name)) return LM.say('Please upload the weekly Training Department Report (.xlsx) or a weekly deck (.pptx). Old .ppt files must be saved as .pptx first.');
         const tpl = { dept: 'training', ...((await LM.db.get('templates', 'training')) || {}) }; const ov = {}; let res = await TR.analyze(rf.buf, rf.name, ov, tpl, sets, rf.hash);
         const info = () => { const d = res.ds && res.ds.data; return {
           title: `Review before processing: ${rf.name}`, issues: res.issues,
@@ -42,14 +43,63 @@
         const dlg = LM.review(info());
       }
 
+      /* the "Training Department Report" workbook (.xlsx) */
+      function uploadReport(rf) {
+        const ov = {}; let res = LM.trainingReport.analyze(rf.buf, rf.name, ov, sets, rf.hash);
+        const info = () => { const d = res.ds && res.ds.data; const o = d && d.pages[0]; const k = (re) => { const x = o && o.kpis.find((y) => re.test(y.label)); return x ? fmtV(x.label, x.value) : '–'; };
+          return { title: `Review before processing: ${rf.name}`, issues: res.issues,
+            facts: d ? [['Week', `${res.ds.start} → ${res.ds.end}`], ['Sheets', `${d.pages.length} pages + ${d.data.length} data sheets`], ['Entries', k(/^entries/i)], ['Staff evaluated', k(/^staff evaluated/i)], ['Verification average', k(/^verification average/i)], ['Stores visited', k(/^stores visited/i)]] : [['Report', 'Not recognised']],
+            approveLabel: res.ds && sets.some((x) => x.end === res.ds.end) ? 'Approve & replace existing week' : 'Approve & process',
+            onFix: async (fix, val) => { if (fix.type === 'asOf') ov.asOf = { date: val }; res = LM.trainingReport.analyze(rf.buf, rf.name, ov, sets, rf.hash); dlg.update(info()); },
+            onApprove: async () => { if (!res.ds || res.issues.some((i) => i.level === 'error')) throw new Error('Fix the errors first.'); const d = res.ds; const old = sets.find((x) => x.end === d.end);
+              if (old) { await LM.db.put('history', { ...old, id: LM.uid(), replacedAt: new Date().toISOString() }); await LM.db.del('datasets', old.id); }
+              const rec = { id: LM.uid(), dept: 'training', type: 'training', start: d.start, end: d.end, fileName: rf.name, hash: rf.hash, uploadedAt: new Date().toISOString(), data: d.data };
+              await LM.db.put('datasets', rec); cur = rec.id; sub = null; LM.toast(`Training report ${d.start} → ${d.end} processed`); await reload(); } }; };
+        const dlg = LM.review(info());
+      }
+      const PCT = /average|score|coverage|performed|^avg|readiness|quality|overall|theory|practical|verif|repeat|rate|^training$|share$/i;
+      const fmtV = (hd, v) => (typeof v === 'number' && PCT.test(hd) && v <= 1.0001 && v >= 0 ? (v * 100).toFixed(v === 1 || v === 0 ? 0 : 1) + '%' : typeof v === 'number' ? (Number.isInteger(v) ? v.toLocaleString('en-US') : String(+v.toFixed(2))) : v === '' || v == null ? '–' : String(v));
+      const bar = (frac, color) => h('div', { style: 'height:8px;border-radius:4px;background:var(--line);min-width:80px' }, h('div', { style: `height:8px;border-radius:4px;width:${Math.max(0, Math.min(1, frac)) * 100}%;background:${color || 'var(--accent)'}` }));
+      function secTable(sec) {
+        if (!sec.rows.length) return h('div', { class: 'sub' }, sec.empty || 'Nothing in this period.');
+        const H = sec.headers; const pc = H.findIndex((hd, k) => k > 0 && PCT.test(hd) && sec.rows.some((r) => typeof r[k] === 'number' && r[k] <= 1.0001)); const nc = H.findIndex((hd, k) => k > 0 && sec.rows.every((r) => r[k] == null || r[k] === '' || typeof r[k] === 'number') && sec.rows.some((r) => typeof r[k] === 'number'));
+        const bc = pc >= 0 ? pc : nc; const mx = bc >= 0 ? Math.max(...sec.rows.map((r) => +r[bc] || 0), 1e-9) : 1;
+        const cols = H.map((hd, k) => ({ k: 'c' + k, label: hd || ' ', l: k === 0 || sec.rows.every((r) => typeof r[k] !== 'number'), cls: 'wrap', fmt: (v) => fmtV(hd, v) }));
+        if (bc >= 0) cols.push({ k: 'bar', label: ' ', l: 1, fmt: (v, r) => bar(pc >= 0 ? +r['c' + bc] || 0 : (+r['c' + bc] || 0) / mx, pc >= 0 && r['c' + bc] < 0.95 ? 'var(--warn)' : null) });
+        return LM.table(cols, sec.rows.map((r) => Object.fromEntries(H.map((_, k) => ['c' + k, r[k] == null ? '' : r[k]]))), { sort: null });
+      }
+      function reportPage(ds, P) {
+        const el = h('div', {}, h('div', { class: 'grid kpis' }, P.kpis.map((k) => kpi(k.label, fmtV(k.label, k.value), ''))));
+        const sc = (re) => P.sections.find((x) => re.test(x.title)); const charts = [];
+        if (/^overview$/i.test(P.sheet)) { const tc = sc(/contributions/i), cv = sc(/store coverage/i);
+          if (tc) { const b = h('div', { class: 'chart', style: `height:${Math.max(260, tc.rows.length * 30 + 70)}px` }); el.append(card('Trainers’ contributions', b)); const ks = ['SBS', 'Onb.', 'Coaching', 'Store rep.', 'Other'].map((x) => tc.headers.indexOf(x)).filter((k) => k >= 0); charts.push(() => LM.chart(b, { type: 'bar', data: { labels: tc.rows.map((r) => r[0]), datasets: ks.map((k, i) => ({ label: tc.headers[k], data: tc.rows.map((r) => r[k] || null), backgroundColor: PAL[i % PAL.length] })) }, options: { indexAxis: 'y', plugins: { legend: { position: 'bottom' } }, scales: { x: { stacked: true, ticks: { precision: 0 } }, y: { stacked: true } } } })); }
+          if (cv) { const b = h('div', { class: 'chart', style: 'height:240px' }); el.append(card(`Store coverage by region · ${cv.note}`, b)); charts.push(() => LM.chart(b, { type: 'bar', data: { labels: cv.rows.map((r) => r[0]), datasets: [{ label: 'Visited', data: cv.rows.map((r) => r[2]), backgroundColor: PAL[1] }, { label: 'Not visited', data: cv.rows.map((r) => r[3]), backgroundColor: '#c9c3bb' }] }, options: { plugins: { legend: { position: 'bottom' } }, scales: { x: { stacked: true }, y: { stacked: true, ticks: { precision: 0 } } } } })); } }
+        P.sections.forEach((x) => el.append(card(`${x.title}${x.note ? ' · ' + x.note : ''}`, secTable(x))));
+        const notes = P.notes.filter((t) => !/^(every record|an analytics page)/i.test(t)); if (notes.length) el.append(card('Notes', h('ul', { class: 'findings' }, notes.map((t) => h('li', {}, t)))));
+        setTimeout(() => charts.forEach((f) => f())); return el;
+      }
+      let recSheet = null, recQ = '';
+      function reportRecords(ds) {
+        const D = ds.data.data; const cur0 = D.find((x) => x.sheet === recSheet) || D.find((x) => x.rows.length) || D[0]; recSheet = cur0.sheet;
+        const sel = h('select', { class: 'sel', onchange: (e) => { recSheet = e.target.value; draw(); } }, D.map((x) => h('option', { value: x.sheet, selected: x.sheet === cur0.sheet }, `${x.name} (${x.rows.length})`)));
+        const cols = cur0.headers.map((hd, k) => ({ k: 'c' + k, label: hd, l: !cur0.rows.every((r) => typeof r[k] === 'number'), cls: /notes|details|improvement|coaching needed|title/i.test(hd) ? 'wrap' : '', fmt: (v) => fmtV(hd, v) }));
+        const all = cur0.rows.map((r) => Object.fromEntries(r.map((v, k) => ['c' + k, v]))); const tbl = LM.table(cols, all, { sort: null }); const cnt = h('span', { class: 'sub' }, `${all.length} rows`);
+        const q = h('input', { type: 'search', class: 'sel', placeholder: 'Search…', value: recQ, oninput: (e) => { recQ = e.target.value; const t = recQ.toLowerCase(); const f = all.filter((r) => !t || Object.values(r).join(' ').toLowerCase().includes(t)); tbl.redraw(f); cnt.textContent = `${f.length} of ${all.length} rows`; } });
+        if (recQ) setTimeout(() => q.oninput({ target: q }));
+        return h('div', {}, card(cur0.title, h('div', { class: 'tools' }, sel, q, cnt), cur0.rows.length ? tbl : h('div', { class: 'sub' }, 'No records in this report.')));
+      }
+
       const body = h('div');
       function draw() {
         LM.killCharts();
         const sel = sets.length > 1 ? h('select', { class: 'sel', onchange: (e) => { cur = e.target.value; draw(); } }, sets.map((s) => h('option', { value: s.id, selected: s.id === cur }, `${s.start} → ${s.end}`))) : null;
-        panel.replaceChildren(h('div', { class: 'head' }, h('h2', {}, 'Training'), sel, h('div', { class: 'spacer' }), LM.filePicker(upload, 'Upload weekly report (.pptx)', false, '.pptx')), body);
+        panel.replaceChildren(h('div', { class: 'head' }, h('h2', {}, 'Training'), sel, h('div', { class: 'spacer' }), LM.filePicker(upload, 'Upload Training Department Report (.xlsx)', false, '.xlsx,.pptx')), body);
         LM.dropZone(panel, upload);
         const ds = sets.find((s) => s.id === cur);
         if (!ds) return body.replaceChildren(h('div', { class: 'empty' }, h('h3', {}, 'No training report uploaded yet'), h('p', { class: 'sub' }, 'Drop the weekly training report (.pptx). Onboarding, upcoming trainees, verification, programmes and Know to Grow are read from its slides and tables.')));
+        if (ds.data.kind === 'deptReport') { const P = ds.data.pages; const tabs = [...P.map((x) => x.sheet), 'Records', 'Uploads']; if (!tabs.includes(sub)) sub = tabs[0];
+          return body.replaceChildren(h('div', { class: 'sub', style: 'margin-bottom:8px' }, `${dstr(ds.start)} → ${dstr(ds.end)} · ${ds.data.scope ? ds.data.scope + ' · ' : ''}${ds.fileName}${ds.data.generated ? ' · generated ' + ds.data.generated : ''} · uploaded ${ds.uploadedAt.slice(0, 16).replace('T', ' ')}`), h('div', { class: 'subtabs' }, tabs.map((t) => h('button', { class: t === sub ? 'on' : '', onclick: () => { sub = t; draw(); } }, t))),
+            sub === 'Records' ? reportRecords(ds) : sub === 'Uploads' ? uploads(ds) : reportPage(ds, P.find((x) => x.sheet === sub))); }
         const GL = !!ds.data.glance; const K3 = GL && ds.data.glance.hotCookies ? 'Know to Grow, Hot Cookies & activities' : GL && !ds.data.glance.k2g && ds.data.glance.trainers ? 'Store visits & activities' : 'Know to Grow & activities'; const tabs = GL ? ['Onboarding & pipeline', 'Verification & development', K3, 'All slides', 'Uploads'] : ['Onboarding', 'Verification & visits', 'Programs', 'Know to Grow', 'Activities & projects', 'All slides', 'Uploads'];
         if (!tabs.includes(sub)) sub = tabs[0];
         body.replaceChildren(h('div', { class: 'sub', style: 'margin-bottom:8px' }, `Week ${ds.data.weekNo ? 'W' + ds.data.weekNo + ' · ' : ''}${ds.start} → ${ds.end} · ${ds.fileName} · uploaded ${ds.uploadedAt.slice(0, 16).replace('T', ' ')}`), h('div', { class: 'subtabs' }, tabs.map((t) => h('button', { class: t === sub ? 'on' : '', onclick: () => { sub = t; draw(); } }, t))),
@@ -230,7 +280,7 @@
       }
 
       function uploads() {
-        return h('div', { class: 'card' }, h('h3', {}, 'Uploaded training reports'), h('table', { class: 't' }, h('thead', {}, h('tr', {}, ['Week', 'File', 'Slides', 'Uploaded', ''].map((t) => h('th', { class: 'l' }, t)))), h('tbody', {}, sets.map((s) => h('tr', {}, h('td', { class: 'l' }, `${s.start} → ${s.end}`), h('td', { class: 'l' }, s.fileName), h('td', { class: 'l' }, s.data.slides.length), h('td', { class: 'l' }, s.uploadedAt.slice(0, 16).replace('T', ' ')),
+        return h('div', { class: 'card' }, h('h3', {}, 'Uploaded training reports'), h('table', { class: 't' }, h('thead', {}, h('tr', {}, ['Week', 'File', 'Slides', 'Uploaded', ''].map((t) => h('th', { class: 'l' }, t)))), h('tbody', {}, sets.map((s) => h('tr', {}, h('td', { class: 'l' }, `${s.start} → ${s.end}`), h('td', { class: 'l' }, s.fileName), h('td', { class: 'l' }, (s.data.slides ? s.data.slides.length : `${s.data.pages.length} pages + ${s.data.data.length} data sheets`)), h('td', { class: 'l' }, s.uploadedAt.slice(0, 16).replace('T', ' ')),
           h('td', {}, h('button', { class: 'btn small danger', onclick: async () => { if (await LM.ask(`Delete the training week ${s.start} → ${s.end}?`)) { await LM.db.del('datasets', s.id); reload(); } } }, 'Delete')))))));
       }
       await reload();
