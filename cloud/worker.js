@@ -74,6 +74,24 @@ async function whoAmI(req, env) {
 
 /* ---------- API ---------- */
 const COLS = 'id, store, key, dept, type, week, start, end, file_name, uploaded_at, size, data, updated_at';
+// the same selection as load(), without the data: the browser then asks for the records it does not have yet, in small batches (/recs),
+// so no single request has to carry megabytes through the Worker (the free plan allows 10 ms of CPU per request)
+const META = 'id, store, key, week, updated_at, size';
+async function loadIndex(env, week) {
+  if (week === 'all') return (await env.DB.prepare(`SELECT ${META} FROM records`).all()).results;
+  const from = new Date(Date.parse(week + 'T00:00:00Z') - WINDOW_WEEKS * 7 * 86400000).toISOString().slice(0, 10);
+  const q = `SELECT ${META} FROM records WHERE store = 'templates'
+    UNION SELECT ${META} FROM records WHERE store IN ('datasets','history') AND week <= ?1 AND week >= ?2
+    UNION SELECT ${META} FROM records WHERE id IN (SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY dept, IFNULL(type,'') ORDER BY week DESC, end DESC, uploaded_at DESC) AS rn FROM records WHERE store = 'datasets' AND week <= ?1) WHERE rn = 1)`;
+  return (await env.DB.prepare(q).bind(week, from).all()).results;
+}
+// a batch of records; the data column is base64 text, so it is written into the reply as it is (no JSON re-encoding of megabytes)
+const SAFE = /^[A-Za-z0-9+/=]*$/;
+async function recs(env, ids) {
+  const r = (await env.DB.prepare(`SELECT id, store, key, week, updated_at, data FROM records WHERE id IN (${ids.map((_, i) => '?' + (i + 1)).join(',')})`).bind(...ids).all()).results;
+  const parts = r.map((x) => `{"id":${JSON.stringify(x.id)},"store":${JSON.stringify(x.store)},"key":${JSON.stringify(x.key)},"week":${JSON.stringify(x.week)},"updated_at":${JSON.stringify(x.updated_at)},"data":${SAFE.test(x.data) ? '"' + x.data + '"' : JSON.stringify(x.data)}}`);
+  return new Response('{"records":[' + parts.join(',') + ']}', { headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
+}
 async function load(env, week) {
   // templates (small, global) + every dataset / history record of the last WINDOW_WEEKS weeks up to `week` + the newest record of each report type
   const from = new Date(Date.parse(week + 'T00:00:00Z') - WINDOW_WEEKS * 7 * 86400000).toISOString().slice(0, 10);
@@ -131,6 +149,8 @@ async function api(req, env, url) {
   }
   if (path === '/stamp' && m === 'GET') { const r = await env.DB.prepare('SELECT updated_at FROM records ORDER BY updated_at DESC LIMIT 1').first(); return json({ stamp: r ? r.updated_at : null }); }
   if (path === '/load' && m === 'GET') { const week = url.searchParams.get('week'); if (!WEEK_RE.test(week || '')) return err(400, 'week=YYYY-MM-DD required'); return json({ records: await load(env, week) }); }
+  if (path === '/index' && m === 'GET') { const week = url.searchParams.get('week'); if (week !== 'all' && !WEEK_RE.test(week || '')) return err(400, 'week=YYYY-MM-DD or all required'); return json({ records: await loadIndex(env, week) }); }
+  if (path === '/recs' && m === 'GET') { const ids = (url.searchParams.get('ids') || '').split(',').map((x) => x.trim()).filter(Boolean); if (!ids.length || ids.length > 90) return err(400, '1–90 ids required'); return recs(env, ids); }
   if (path === '/export' && m === 'GET') { const r = await env.DB.prepare(`SELECT ${COLS} FROM records`).all(); return json({ records: r.results }); }
   // everything below changes data: administrators only
   if (!me.admin) return err(403, 'View only: your account is not allowed to change data.');

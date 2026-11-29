@@ -27,15 +27,24 @@
     const call = async (path, opt = {}) => { const r = await fetch('/api' + path, { cache: 'no-store', ...opt, headers: { 'content-type': 'application/json', 'x-lm-request': '1', ...(opt.headers || {}) } }); if (!r.ok) { let m = ''; try { m = (await r.json()).error; } catch (e) { /* not json */ } throw new Error(m || `Server answered ${r.status}`); } return r.json(); };
     async function pool(items, n, fn) { let i = 0; await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => { while (i < items.length) { const it = items[i++]; await fn(it); } })); }
     let stamp = null; const markStamp = async () => { try { stamp = (await call('/stamp')).stamp; } catch (e) { /* next poll */ } };
+    // records already in this page are reused (same id and same updated_at); the rest come in batches of about 600 KB, so no request is heavy for the server
+    const known = new Map();
+    async function fetchAll(week) {
+      let idx; try { idx = (await call('/index?week=' + encodeURIComponent(week))).records; } catch (e) { return (await call(week === 'all' ? '/export' : '/load?week=' + encodeURIComponent(week))).records; } // older server: one big request
+      const need = idx.filter((r) => { const k = known.get(r.id); return !(k && k.u === r.updated_at); }); const batches = []; let cur = [], size = 0;
+      need.sort((a, b) => (b.size || 0) - (a.size || 0)).forEach((r) => { if (cur.length && (size + (r.size || 0) > 600000 || cur.length >= 60)) { batches.push(cur); cur = []; size = 0; } cur.push(r.id); size += r.size || 0; }); if (cur.length) batches.push(cur);
+      await pool(batches, 4, async (ids) => { const { records } = await call('/recs?ids=' + ids.map(encodeURIComponent).join(',')); records.forEach((r) => known.set(r.id, { u: r.updated_at, r })); });
+      return idx.map((r) => known.get(r.id)).filter(Boolean).map((k) => k.r);
+    }
     async function load(week) {
-      const { records } = await call('/load?week=' + encodeURIComponent(week)); const fresh = {}; STORES.forEach((s) => (fresh[s] = new Map()));
+      const records = await fetchAll(week); const fresh = {}; STORES.forEach((s) => (fresh[s] = new Map()));
       await pool(records, 8, async (r) => { if (!fresh[r.store]) return; try { const rec = await decode(r.data); if (r.week && !rec.week && r.store !== 'templates') rec.week = r.week; fresh[r.store].set(r.key, rec); } catch (e) { console.warn('record not read', r.id, e.message); } });
       STORES.forEach((s) => (cache[s] = fresh[s])); await markStamp();
     }
     const meta = (store, rec) => ({ store, key: String(rec[KP(store)]), dept: rec.dept || null, type: rec.type || null, week: store === 'templates' ? null : rec.week || null, start: rec.start || null, end: rec.end || null, file_name: rec.fileName || null, uploaded_at: rec.uploadedAt || null });
     let chain = Promise.resolve(); const serial = (fn) => (chain = chain.then(fn, fn));
     const denied = () => { throw new Error('View only: your account is not allowed to change data.'); };
-    LM.cloud = { me, signOut: async () => { try { await call('/logout', { method: 'POST', body: '{}' }); } catch (e) { /* ignore */ } location.reload(); }, load, weeks: async () => (await call('/weeks')).weeks, async exportAll() { const { records } = await call('/export'); const out = { datasets: [], templates: [], history: [] }; await pool(records, 8, async (r) => { try { const rec = await decode(r.data); if (r.week && !rec.week && r.store !== 'templates') rec.week = r.week; if (out[r.store]) out[r.store].push(rec); } catch (e) { /* skip unreadable */ } }); return out; }, clearWeek: (week) => call('/clear', { method: 'POST', body: JSON.stringify({ week }) }) };
+    LM.cloud = { me, signOut: async () => { try { await call('/logout', { method: 'POST', body: '{}' }); } catch (e) { /* ignore */ } location.reload(); }, load, weeks: async () => (await call('/weeks')).weeks, async exportAll() { const records = await fetchAll('all'); const out = { datasets: [], templates: [], history: [] }; await pool(records, 8, async (r) => { try { const rec = await decode(r.data); if (r.week && !rec.week && r.store !== 'templates') rec.week = r.week; if (out[r.store]) out[r.store].push(rec); } catch (e) { /* skip unreadable */ } }); return out; }, clearWeek: (week) => call('/clear', { method: 'POST', body: JSON.stringify({ week }) }) };
     LM.sharedMode = true; LM.cloudMode = true; LM.viewOnly = !me.canWrite;
     LM.db = {
       all: async (s) => [...cache[s].values()],
