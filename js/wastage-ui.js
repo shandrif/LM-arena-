@@ -38,7 +38,7 @@
             for (const old of sets) { await LM.db.put('history', { ...old, id: LM.uid(), replacedAt: new Date().toISOString() }); await LM.db.del('datasets', old.id); } // one wastage report per week
             const rec = { id: LM.uid(), dept: 'wastage', // same report type as the standard file: one wastage report per week
                start: d.start, end: d.end, fileName: rf.name, hash: rf.hash, uploadedAt: new Date().toISOString(), data: d.data };
-            await LM.db.put('datasets', rec); cur = rec.id; sub = 'Overview'; LM.toast(`Wastage ${d.start} → ${d.end} processed`); await reload(); } }; };
+            await LM.db.put('datasets', rec); cur = rec.id; sub = 'Branches'; LM.toast(`Wastage ${d.start} → ${d.end} processed`); await reload(); } }; };
         const dlg = LM.review(info());
       }
       function uploadStandard(file) {
@@ -66,7 +66,7 @@
         panel.replaceChildren(h('div', { class: 'head' }, h('h2', {}, 'Wastage'), sel, h('div', { class: 'spacer' }), picker), body);
         LM.dropZone(panel, upload);
         const ds = sets.find((s) => s.id === cur);
-        if (ds && ds.data && ds.data.kind === 'branded') { const tabs = [...LM.wastageBranded.TABS, 'Uploads']; if (!tabs.includes(sub)) sub = 'Overview';
+        if (ds && ds.data && ds.data.kind === 'branded') { const tabs = [...LM.wastageBranded.TABS, 'Uploads']; if (!tabs.includes(sub)) sub = 'Branches';
           return body.replaceChildren(h('div', { class: 'sub', style: 'margin-bottom:8px' }, `${ds.data.title || 'Weekly Wastage Report'} · ${ds.start} → ${ds.end} · ${ds.fileName} · uploaded ${ds.uploadedAt.slice(0, 16).replace('T', ' ')}`), h('div', { class: 'subtabs' }, tabs.map((t) => h('button', { class: t === sub ? 'on' : '', onclick: () => { sub = t; draw(); } }, t))), sub === 'Uploads' ? uploads() : LM.wastageBranded.render(ds, sub, { h, kpi, card: (t, ...k) => h('div', { class: 'card', style: 'margin-bottom:12px' }, t ? h('h3', {}, t) : null, ...k), num, redraw: draw }, bstate)); }
         if (!ds) return body.replaceChildren(h('div', { class: 'empty' }, h('h3', {}, 'No wastage report uploaded yet'), h('p', { class: 'sub' }, 'Drop the weekly Waste Report (.xlsx) here, or use the Upload button.'),
           h('p', { class: 'sub' }, 'Expected: sheet “Products statement” (Code, Stock list, U/M, Quantity, Unit Pr, Wastage Value, Document date, Document type, Write-off storage, Category). Optional “Sheet2” links storages to branches.')));

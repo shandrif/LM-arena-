@@ -118,5 +118,5 @@
     }
     setTimeout(() => charts.forEach((f) => f())); return el;
   }
-  LM.wastageBranded = { is, analyze, render, TABS: ['Overview', 'Branches', 'Items', 'Days', 'Categories', 'Write-off lines', 'Notes'] };
+  LM.wastageBranded = { is, analyze, render, TABS: ['Branches', 'Items', 'Days', 'Categories', 'Write-off lines', 'Notes'] };
 })();
