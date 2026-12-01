@@ -20,7 +20,28 @@
       const calc = (ds) => W.compute(ds, T, W.salesNetFor(salesSets, ds.start, ds.end), null);
       const prevOf = (ds) => { const p = sets.find((s) => s.end === W.addDays(ds.start, -1)); return p ? { ...calc(p), start: p.start, end: p.end } : null; };
 
-      function upload(file) {
+      // the branded "Weekly Wastage Report" workbook has its own reader; any other file goes through the standard Waste Report reader
+      const bstate = {};
+      async function upload(file) {
+        let rf; try { rf = await LM.readBinary(file); } catch (e) { return LM.say(e.message); }
+        let wb = null; try { wb = window.XLSX.read(rf.buf, { type: 'array', cellDates: false, sheetRows: 4 }); } catch (e) { /* the standard reader reports it */ }
+        if (wb && LM.wastageBranded && wb.SheetNames.some((n) => /^summary$/i.test(n.trim())) && wb.SheetNames.some((n) => /^data$/i.test(n.trim()))) return uploadBranded(rf);
+        return uploadStandard(file);
+      }
+      function uploadBranded(rf) {
+        const ov = {}; const run = () => LM.wastageBranded.analyze(rf.buf, rf.name, ov, sets, rf.hash); let res = run();
+        const info = () => { const d = res.ds && res.ds.data; return { title: `Review before processing: ${rf.name}`, issues: res.issues,
+          facts: d ? [['Period', `${res.ds.start} → ${res.ds.end}`], ['Write-off lines', num(d.lines.length)], ['Branches', d.branches.length], ['Total waste (SAR)', num(Math.round(d.total))], ['Network waste %', d.grand ? (d.grand.pct * 100).toFixed(2) + '%' : '–']] : [['Report', 'Not recognised']],
+          approveLabel: res.ds && sets.length ? 'Approve & replace existing week' : 'Approve & process',
+          onFix: (fix, val) => { if (fix.type === 'asOf') ov.asOf = { date: val }; res = run(); dlg.update(info()); },
+          onApprove: async () => { if (!res.ds || res.issues.some((i) => i.level === 'error')) throw new Error('Fix the errors first.'); const d = res.ds;
+            for (const old of sets) { await LM.db.put('history', { ...old, id: LM.uid(), replacedAt: new Date().toISOString() }); await LM.db.del('datasets', old.id); } // one wastage report per week
+            const rec = { id: LM.uid(), dept: 'wastage', // same report type as the standard file: one wastage report per week
+               start: d.start, end: d.end, fileName: rf.name, hash: rf.hash, uploadedAt: new Date().toISOString(), data: d.data };
+            await LM.db.put('datasets', rec); cur = rec.id; sub = 'Overview'; LM.toast(`Wastage ${d.start} → ${d.end} processed`); await reload(); } }; };
+        const dlg = LM.review(info());
+      }
+      function uploadStandard(file) {
         LM.runUpload(file, {
           dept: 'wastage', label: 'Wastage', spec: W.spec, existing: sets,
           build: (parsed, t, ov) => W.build(parsed, t, ov),
@@ -40,11 +61,13 @@
       const body = h('div');
       function draw() {
         LM.killCharts();
-        const picker = LM.filePicker(upload, 'Upload Wastage report');
+        const picker = LM.filePicker(upload, 'Upload Wastage report (.xlsx)');
         const sel = sets.length ? h('select', { class: 'sel', onchange: (e) => { cur = e.target.value; draw(); } }, sets.map((s) => h('option', { value: s.id, selected: s.id === cur }, `${s.start} → ${s.end}`))) : null;
         panel.replaceChildren(h('div', { class: 'head' }, h('h2', {}, 'Wastage'), sel, h('div', { class: 'spacer' }), picker), body);
         LM.dropZone(panel, upload);
         const ds = sets.find((s) => s.id === cur);
+        if (ds && ds.data && ds.data.kind === 'branded') { const tabs = [...LM.wastageBranded.TABS, 'Uploads']; if (!tabs.includes(sub)) sub = 'Overview';
+          return body.replaceChildren(h('div', { class: 'sub', style: 'margin-bottom:8px' }, `${ds.data.title || 'Weekly Wastage Report'} · ${ds.start} → ${ds.end} · ${ds.fileName} · uploaded ${ds.uploadedAt.slice(0, 16).replace('T', ' ')}`), h('div', { class: 'subtabs' }, tabs.map((t) => h('button', { class: t === sub ? 'on' : '', onclick: () => { sub = t; draw(); } }, t))), sub === 'Uploads' ? uploads() : LM.wastageBranded.render(ds, sub, { h, kpi, card: (t, ...k) => h('div', { class: 'card', style: 'margin-bottom:12px' }, t ? h('h3', {}, t) : null, ...k), num, redraw: draw }, bstate)); }
         if (!ds) return body.replaceChildren(h('div', { class: 'empty' }, h('h3', {}, 'No wastage report uploaded yet'), h('p', { class: 'sub' }, 'Drop the weekly Waste Report (.xlsx) here, or use the Upload button.'),
           h('p', { class: 'sub' }, 'Expected: sheet “Products statement” (Code, Stock list, U/M, Quantity, Unit Pr, Wastage Value, Document date, Document type, Write-off storage, Category). Optional “Sheet2” links storages to branches.')));
         const c = calc(ds); c.prev = prevOf(ds);
@@ -127,7 +150,7 @@
       }
       function uploads() {
         return h('div', { class: 'card' }, h('h3', {}, 'Uploaded wastage reports'), h('table', { class: 't' }, h('thead', {}, h('tr', {}, ['Period', 'File', 'Uploaded', 'Lines', ''].map((t) => h('th', { class: 'l' }, t)))),
-          h('tbody', {}, sets.map((s) => h('tr', {}, h('td', { class: 'l' }, `${s.start} → ${s.end}`), h('td', { class: 'l' }, s.fileName), h('td', { class: 'l' }, s.uploadedAt.slice(0, 16).replace('T', ' ')), h('td', { class: 'l' }, num(s.lines.length)),
+          h('tbody', {}, sets.map((s) => h('tr', {}, h('td', { class: 'l' }, `${s.start} → ${s.end}`), h('td', { class: 'l' }, s.fileName), h('td', { class: 'l' }, s.uploadedAt.slice(0, 16).replace('T', ' ')), h('td', { class: 'l' }, num(s.data && s.data.kind === 'branded' ? s.data.lines.length : (s.lines || []).length)),
             h('td', {}, h('button', { class: 'btn small danger', onclick: async () => { if (await LM.ask(`Delete the report for ${s.start} → ${s.end}?`)) { await LM.db.del('datasets', s.id); reload(); } } }, 'Delete')))))));
       }
       await reload();
