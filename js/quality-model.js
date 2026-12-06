@@ -66,7 +66,7 @@
     const hasText = (re, maxSheets = 3) => wb.SheetNames.slice(0, maxSheets).some((n) => rows(wb, n).slice(0, 60).some((r) => (r || []).some((v) => typeof v === 'string' && re.test(v))));
     const hdr = (re1, re2) => wb.SheetNames.slice(0, 3).some((n) => rows(wb, n).slice(0, 10).some((r) => (r || []).some((v) => re1.test(norm(v))) && (r || []).some((v) => re2.test(norm(v)))));
     if (hasText(/beverage quality checklist/i) || hdr(/^hibiscus$/, /^espresso$/)) return 'tasting';
-    if (hdr(/^watertds$/, /^phlevel$|^ph$/)) return 'water';
+    if (hdr(/^watertds/, /^phlevel|^ph$/)) return 'water';
     if (names.includes('weeklytrend') || wb.SheetNames.some((n) => rows(wb, n).slice(0, 5).some((r) => (r || []).some((v) => norm(v) === 'qualitycomplaints')))) return 'trend';
     if (hasText(/quality inspections? points|pending capa/i) || names.includes('coo')) return 'coo';
     if (hasText(/factory audit|audit overview|roasting audit checklist/i)) return 'audit';
@@ -318,26 +318,44 @@
     else if (dIso && (dIso < per.start || dIso > per.end)) issues.push(I('info', `The sheet’s “Date” cell says ${dIso}, outside ${per.start} → ${per.end} from the file name; the file name’s week is used.`));
     return { issues, start: per && per.start, end: per && per.end, data: { products: prods.map((p) => p.name), rows: out, summary, sheetDate: dIso, title: txt((g[0] || [])[0]) } };
   }
+  // ½M standards (the report prints them in its headers; these are used when a header does not)
+  const WATER_STD = { water: [75, 200], coffee: [1.3, 1.8], ph: [6.5, 7.5], ground: 'Top 50% · Target 25% · Base 25%' };
   function parseWater(wb, name, ov) {
-    const issues = []; const sn = wb.SheetNames.find((n) => rows(wb, n).slice(0, 10).some((r) => (r || []).some((v) => norm(v) === 'watertds'))) || wb.SheetNames[0]; const g = rows(wb, sn);
-    const hr = g.findIndex((r) => (r || []).some((v) => norm(v) === 'watertds')); const H = (g[hr] || []).map((v) => txt(v)); const ci = (re) => H.findIndex((v) => re.test(norm(v)));
-    const c = { br: ci(/^branch/), w: ci(/^watertds$/), mn: ci(/^min.*coffeetds|coffeetds.*min/), mx: ci(/^max.*coffeetds|coffeetds.*max/), ph: ci(/^ph/), gs: ci(/ground|grind/) };
+    const issues = []; const isW = (v) => /^watertds/.test(norm(v)); const sn = wb.SheetNames.find((n) => rows(wb, n).slice(0, 10).some((r) => (r || []).some(isW))) || wb.SheetNames[0]; const g = rows(wb, sn);
+    const hr = g.findIndex((r) => (r || []).some(isW)); const H = (g[hr] || []).map((v) => String(v == null ? '' : v)); const ci = (re) => H.findIndex((v) => re.test(norm(v)));
+    const c = { br: ci(/^branch/), w: ci(/^watertds/), mn: ci(/^min.*coffeetds|coffeetds.*min/), mx: ci(/^max.*coffeetds|coffeetds.*max/), ph: ci(/^ph/), gs: ci(/ground|grind/) };
+    ['br', 'w', 'mn', 'mx', 'ph'].forEach((k) => { if (c[k] < 0) issues.push(I('error', `Column “${{ br: 'Branch', w: 'Water TDS', mn: 'Min Coffee TDS', mx: 'Max Coffee TDS', ph: 'pH level' }[k]}” not found.`)); });
+    // standards written in the headers: “Water TDS (1/2M Standard 75 -200ppm)”, “Min Coffee TDS (1/2M Standard 1.30%)”, “pH level (1/2M Standard 6.5 to 7.5)”
+    const std = { ...WATER_STD, fromFile: [] }; const hd = (k) => (c[k] >= 0 ? H[c[k]] : '');
+    let m = /(\d+(?:\.\d+)?)\s*(?:-|–|to)\s*(\d+(?:\.\d+)?)\s*ppm/i.exec(hd('w')); if (m) { std.water = [+m[1], +m[2]]; std.fromFile.push('water'); }
+    const mn = /standard\s*([\d.]+)\s*%/i.exec(hd('mn')), mx = /standard\s*([\d.]+)\s*%/i.exec(hd('mx')); if (mn || mx) { std.coffee = [mn ? +mn[1] : std.coffee[0], mx ? +mx[1] : std.coffee[1]]; std.fromFile.push('coffee'); }
+    m = /(\d+(?:\.\d+)?)\s*(?:-|–|to)\s*(\d+(?:\.\d+)?)/i.exec(hd('ph').replace(/^[^(]*/, '')); if (m) { std.ph = [+m[1], +m[2]]; std.fromFile.push('ph'); }
+    m = /standard\s*([^)]+)\)/i.exec(hd('gs')); if (m) { std.ground = m[1].replace(/\s*-\s*/g, ' · ').trim(); std.fromFile.push('ground'); }
     const nv = (v) => (v == null || String(v).trim() === '' || /^[-–]$/.test(String(v).trim()) ? null : isFinite(+v) ? +v : null);
-    const out = []; for (let r = hr + 1; r < g.length; r++) { const x = g[r] || []; const b = txt(x[c.br]); if (!b) continue; const [bn, ...rest] = String(x[c.br]).split(/\n/).map((t) => t.trim()).filter(Boolean);
-      const o = { branch: bn, area: rest.join(' '), water: nv(x[c.w]), min: nv(x[c.mn]), max: nv(x[c.mx]), ph: nv(x[c.ph]), ground: c.gs >= 0 ? txt(x[c.gs]) : '', flags: [] };
+    const out = []; for (let r = hr + 1; r < g.length; r++) { const x = g[r] || []; if (!txt(x[c.br])) continue; const [bn, ...rest] = String(x[c.br]).split(/<br\s*\/?>|\n/i).map((t) => t.trim()).filter(Boolean);
+      const o = { branch: bn, area: rest.join(' '), water: nv(x[c.w]), min: nv(x[c.mn]), max: nv(x[c.mx]), ph: nv(x[c.ph]), ground: c.gs >= 0 ? nv(x[c.gs]) : null, groundText: c.gs >= 0 && nv(x[c.gs]) == null ? txt(x[c.gs]) : '', flags: [] };
       if ([o.water, o.min, o.max, o.ph].every((v) => v == null)) o.flags.push('No readings (blank or “-”)');
+      if (o.water === 0) { o.flags.push('Water TDS entered as 0 (not measured?)'); o.water = null; o.waterZero = true; }
       if (o.ph === 0) { o.flags.push('pH entered as 0 (not measured?)'); o.ph = null; o.phZero = true; }
       if (o.min === 0) { o.flags.push('Minimum coffee TDS entered as 0'); o.min = null; } if (o.max === 0) { o.flags.push('Maximum coffee TDS entered as 0'); o.max = null; }
-      if (o.max != null && o.max > 3) { o.flags.push(`Maximum coffee TDS ${o.max} looks ${o.max > 10 ? "like a typo" : "out of range"} (other readings are 1–2)`); o.maxBad = true; } if (o.min != null && o.min > 3) { o.flags.push(`Minimum coffee TDS ${o.min} looks out of range (other readings are 1–2)`); o.minBad = true; }
+      if (o.ground === 0) { o.flags.push('Ground size entered as 0'); o.ground = null; }
+      if (o.max != null && o.max > 3) { o.flags.push(`Maximum coffee TDS ${o.max} looks ${o.max > 10 ? 'like a typo' : 'out of range'} (other readings are 1–2)`); o.maxBad = true; } if (o.min != null && o.min > 3) { o.flags.push(`Minimum coffee TDS ${o.min} looks out of range (other readings are 1–2)`); o.minBad = true; }
+      if (o.ph != null && (o.ph < 3 || o.ph > 12)) { o.flags.push(`pH ${o.ph} is not a possible reading`); o.phBad = true; }
       if (o.min != null && o.max != null && !o.maxBad && !o.minBad && o.min > o.max) o.flags.push(`Minimum coffee TDS (${o.min}) is higher than the maximum (${o.max})`);
+      // against the ½M standard: below / within / above
+      const vs = (v, [lo, hi]) => (v == null ? null : v < lo ? 'below' : v > hi ? 'above' : 'ok');
+      o.st = { water: vs(o.water, std.water), min: o.minBad ? null : vs(o.min, std.coffee), max: o.maxBad ? null : vs(o.max, std.coffee), ph: o.phBad ? null : vs(o.ph, std.ph) };
+      o.st.coffee = o.st.min == null && o.st.max == null ? null : [o.st.min, o.st.max].includes('below') ? 'below' : [o.st.min, o.st.max].includes('above') ? 'above' : 'ok';
       out.push(o); }
     out.forEach((o) => { if (o.flags.length) issues.push(I('info', `${o.branch}: ${o.flags.join('; ')}.`)); });
     const fl = out.filter((o) => o.flags.length).length; if (fl) issues.unshift(I('warn', `${fl} of ${out.length} branches have readings to check (blank, 0 or impossible values). They are listed below and marked in the table.`));
-    if (c.gs < 0) issues.push(I('info', 'The file name mentions coffee ground size, but the sheet has no ground-size column.'));
+    const cnt = (k) => { const m2 = out.filter((o) => o.st[k]); return `${m2.filter((o) => o.st[k] === 'ok').length} of ${m2.length}`; };
+    issues.push(I('info', `Within the ½M standard: water TDS ${cnt('water')} (${std.water.join('–')} ppm) · coffee TDS ${cnt('coffee')} (${std.coffee.map((v) => v.toFixed(2)).join('–')}%) · pH ${cnt('ph')} (${std.ph.join('–')}).${std.fromFile.length ? ' Standards read from the report’s headers.' : ' The report has no standards in its headers; the ½M standards are used.'}`));
+    if (c.gs < 0) issues.push(I('info', 'The sheet has no coffee ground-size column.'));
     let per = monthRange(sn, yearOf(name)) || monthRange(name, yearOf(name)); if (ov && ov.asOf && ov.asOf.date) per = { start: addDays(ov.asOf.date, -6), end: ov.asOf.date };
     if (!per) issues.push(I('error', 'The week could not be read from the sheet name or file name. Enter the last day of the week below.', { type: 'asOf', id: 'date', kind: 'date', label: 'Use this date' }));
     else issues.push(I('info', `Week taken from the sheet name “${sn}”: ${per.start} → ${per.end}.`));
-    return { issues, start: per && per.start, end: per && per.end, data: { rows: out, sheet: sn } };
+    return { issues, start: per && per.start, end: per && per.end, data: { rows: out, sheet: sn, std, hasGround: c.gs >= 0 } };
   }
   const PARSERS = { trend: parseTrend, coo: parseCOO, audit: parseAudit, visits: parseVisits, wifi: parseWifi, tasting: parseTasting, water: parseWater };
 
@@ -391,5 +409,5 @@
     return S;
   }
 
-  LM.quality = { TYPES, detect, analyze, complaintSeries, parseRange, periodFromName, addDays };
+  LM.quality = { WATER_STD, TYPES, detect, analyze, complaintSeries, parseRange, periodFromName, addDays };
 })(typeof window !== 'undefined' ? window : globalThis);
