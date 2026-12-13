@@ -1,5 +1,5 @@
 /* Mug sales by day: the “Sales By Product” export for the mugs (Accounting day / Item group / Item code / Item / Sold with item / Net sales / Number of items).
-   Network totals per day (no store). Used in Sales > Mugs: sales per mug per day and the trend of the last days. */
+   Network totals per day (no store). Used in Warehouse > Mugs: sales per mug per day and the trend of the last days. */
 (function () {
   const LM = window.LM; const { h, norm } = LM;
   const I = (level, msg) => ({ level, msg });

@@ -1,5 +1,5 @@
-/* Sales > Mugs, table "Mugs by store": Store | Mug | Qty | Value, from the mugs-sold-by-store export of the week.
-   Mug stock is no longer shown here: stock on hand is the warehouse's, in Warehouse > Mugs. */
+/* Warehouse > Mugs, table "Mugs by store": Store | Mug | Qty | Value, from the mugs-sold-by-store export of the week.
+   Stock on hand is the warehouse's (shown above it). */
 (function () {
   const LM = window.LM; const { h } = LM; const n0 = (v) => Math.round(v).toLocaleString('en-US');
   const bkey = (name) => { const m = /^B\s*0*(\d+)/i.exec(String(name).trim()); return m ? 'B' + m[1] : null; };
@@ -27,7 +27,7 @@
     const names = [...new Set(rows.map((d) => d.store))]; const cols = [{ k: 'store', label: 'Store' }, { k: 'mug', label: 'Mug' }, { k: 'qty', label: 'Qty sold' }, { k: 'value', label: 'Sales value (SAR)' }];
     return h('div', { class: 'card', style: 'margin-bottom:12px' }, h('div', { class: 'tools' }, h('h3', { style: 'margin:0' }, 'Mugs sold by store'), h('div', { class: 'spacer' }), h('input', { type: 'search', placeholder: 'Search store or mug…', oninput: (e) => { q.s = e.target.value; q.max = 150; draw(); } }), h('select', { class: 'sel', onchange: (e) => { q.store = e.target.value; q.max = 150; draw(); } }, h('option', { value: '' }, 'All stores'), ...names.map((n) => h('option', { value: n }, n))), cnt, h('button', { class: 'btn small', onclick: () => LM.csv(cols, rows, 'mugs-by-store.csv') }, 'Export CSV')),
       recon, h('div', { class: 'tscroll', style: 'max-height:560px;overflow:auto;margin-top:8px' }, h('table', { class: 't' }, h('thead', {}, h('tr', {}, h('th', { class: 'l' }, 'Store'), h('th', { class: 'l' }, 'Mug'), h('th', {}, 'Qty sold'), h('th', {}, 'Value (SAR)'))), body)), more,
-      h('div', { class: 'sub', style: 'margin-top:6px' }, `From the “mugs sold” report ${day.start} → ${day.end}, per store. Mug stock on hand is in Warehouse → Mugs.`));
+      h('div', { class: 'sub', style: 'margin-top:6px' }, `From the “mugs sold” report ${day.start} → ${day.end}, per store.`));
   }
   LM.mugsByStore = { card };
 })();

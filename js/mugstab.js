@@ -1,5 +1,5 @@
-/* Sales > Mugs: built only from the mugs-sold-by-store export uploaded here (record: dept "sales", type "mugs-sales", one per week).
-   Stock is not shown here: mug stock on hand is the warehouse's, in Warehouse > Mugs. */
+/* Warehouse > Mugs, “Mugs sold” section: built only from the mugs-sold-by-store export uploaded here (record: dept "sales", type "mugs-sales", one per week).
+   Shown under the warehouse's own mug stock on hand. */
 (function () {
   const LM = window.LM; const { h, num } = LM; const T_SALES = 'mugs-sales';
   const stamp = (d) => String(d.uploadedAt || '').slice(0, 16).replace('T', ' ');
@@ -31,13 +31,13 @@
     }
     function view() {
       const top = h('div', { style: 'display:flex;gap:12px;flex-wrap:wrap;margin-bottom:12px' }, box('Mugs sold, by store', 1, sales, 'mugs sales file', uploadSales, 'Upload the “mugs sold” export (Sales By Product, split by store and day). It must have a Store column.'));
-      const el = h('div', {}, top, h('div', { class: 'sub', style: 'margin-bottom:10px' }, 'This tab shows the mugs sold in the week you have open. Mug stock on hand is in Warehouse → Mugs.'));
+      const el = h('div', {}, top, h('div', { class: 'sub', style: 'margin-bottom:10px' }, 'Mugs sold in the week you have open, from the mugs sold by store file.'));
       if (!sales) { el.append(h('div', { class: 'empty' }, h('h3', {}, 'Nothing uploaded yet'), h('p', { class: 'sub' }, 'Upload the mugs sold file above.'))); return el; }
       if (LM.mugsByStore) el.append(LM.mugsByStore.card(sales));
       if (LM.mugdaily) el.append(LM.mugdaily.card(sales, null, null));
       return el;
     }
-    return { load, view };
+    return { load, view, upload: uploadSales };
   }
   LM.mugsTab = { create };
 })();
