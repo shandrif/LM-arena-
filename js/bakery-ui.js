@@ -17,7 +17,7 @@
   const wrap = (w) => (v) => h('span', { style: `display:inline-block;width:${w};white-space:normal;line-height:1.35;word-break:break-word` }, v || '');
   const clip = (w, n) => (v) => h('span', { title: v || '', style: `display:inline-block;width:${w};white-space:normal;line-height:1.35;word-break:break-word` }, v && v.length > n ? v.slice(0, n).trim() + '…' : v || '');
   const bar = (el, labels, vals, color, horiz, fmt) => LM.chart(el, { type: 'bar', data: { labels, datasets: [{ data: vals, backgroundColor: color || LM.css('--accent') }] }, options: { indexAxis: horiz ? 'y' : 'x', plugins: { legend: { display: false } }, scales: { [horiz ? 'x' : 'y']: { ticks: { precision: 0, callback: fmt ? (v) => fmt(v) : undefined } } } } });
-  const KIND_LABEL = { report: 'Factory report', machines: 'Machine purchase plan', risks: 'Risk assessments', food: 'Food safety issues' };
+  const KIND_LABEL = { equipment: 'New factory equipment plan', report: 'Factory report', machines: 'Machine purchase plan', risks: 'Risk assessments', food: 'Food safety issues' };
 
   LM.depts.bakery = {
     id: 'bakery', label: 'Bakery factory',
@@ -31,7 +31,7 @@
       function uploadOne(file) { return new Promise(async (resolve) => {
         let rf; try { if (/\.pptx$/i.test(file.name)) { const r = await LM.readBinary(file); rf = { slides: await LM.pptx.read(r.buf), name: r.name, hash: r.hash }; } else { const r = await LM.readFile(file); rf = { wb: r.wb, name: r.name, hash: r.hash }; } } catch (e) { LM.say(`“${file.name}” could not be read: ${e.message}`); return resolve(); }
         const tpl = { dept: 'bakery', ...((await LM.db.get('templates', 'bakery')) || {}) }; const ov = {}; const kind0 = B.detect(rf); const run = () => B.analyze(rf, sets.filter((d) => kindOf(d) === kind0), tpl, ov, batchEnd); let res = run();
-        const info = () => { const d = res.ds && res.ds.data; const f = [['Type', res.kind ? KIND_LABEL[res.kind] : 'Not recognised']]; if (d) { f.push(['As of', res.ds.end]); if (res.kind === 'report') f.push(['Project schedules', d.projects.length + (d.npd ? 1 : 0)], ['Factories with production', d.production.length], ['New products', d.npd ? d.npd.phases.length : 0]); else if (res.kind === 'machines') { const s = B.machineStats(d); f.push(['Machine lines', s.n], ['Total (SAR)', sar(s.total)], ['Pending approval', s.byStatus.filter((x) => x.name === 'Pending approval').reduce((a, x) => a + x.n, 0)]); } else f.push([res.kind === 'risks' ? 'Risks' : 'Issues', d.rows.length], ...(res.kind === 'risks' ? [['High priority', d.rows.filter((r) => /high/i.test(r.priority)).length]] : [])); } return {
+        const info = () => { const d = res.ds && res.ds.data; const f = [['Type', res.kind ? KIND_LABEL[res.kind] : 'Not recognised']]; if (d) { f.push(['As of', res.ds.end]); if (res.kind === 'report') f.push(['Project schedules', d.projects.length + (d.npd ? 1 : 0)], ['Factories with production', d.production.length], ['New products', d.npd ? d.npd.phases.length : 0]); else if (res.kind === 'equipment') { f.push(['Equipment lines', sum(d.lists, (l) => l.rows.length)], ['Units', sum(d.lists, (l) => sum(l.rows, (r) => r.qty))], ['Workstreams', d.work.length]); } else if (res.kind === 'machines') { const s = B.machineStats(d); f.push(['Machine lines', s.n], ['Total (SAR)', sar(s.total)], ['Pending approval', s.byStatus.filter((x) => x.name === 'Pending approval').reduce((a, x) => a + x.n, 0)]); } else f.push([res.kind === 'risks' ? 'Risks' : 'Issues', d.rows.length], ...(res.kind === 'risks' ? [['High priority', d.rows.filter((r) => /high/i.test(r.priority)).length]] : [])); } return {
           title: `Review before processing: ${rf.name}`, issues: res.issues, facts: f, onCancel: resolve,
           approveLabel: res.ds && sets.some((s) => kindOf(s) === res.kind && s.end === res.ds.end) ? 'Approve & replace existing' : 'Approve & process',
           onFix: (fix, val) => { if (fix.type === 'asOf') ov.asOf = { date: val }; res = run(); dlg.update(info()); },
@@ -39,22 +39,48 @@
             if (old) { await LM.db.put('history', { ...old, id: LM.uid(), replacedAt: new Date().toISOString() }); await LM.db.del('datasets', old.id); }
             await LM.db.put('datasets', { id: LM.uid(), dept: 'bakery', type: d.type, start: d.start, end: d.end, fileName: rf.name, hash: rf.hash, uploadedAt: new Date().toISOString(), data: d.data });
             if (res.kind === 'machines') await LM.db.put('templates', { ...tpl, dept: 'bakery', knownRfq: [...new Set([...(tpl.knownRfq || []), ...d.data.rows.map((x) => x.rfq).filter(Boolean)])] });
-            batchEnd = d.end; sub = res.kind === 'machines' ? 'Machine purchases' : res.kind === 'report' ? 'Production' : 'Risks & food safety'; LM.toast(`${KIND_LABEL[res.kind]} as of ${d.end} processed`); await reload(); resolve(); } }; };
+            batchEnd = d.end; sub = res.kind === 'equipment' ? 'New factory' : res.kind === 'machines' ? 'Machine purchases' : res.kind === 'report' ? 'Production' : 'Risks & food safety'; LM.toast(`${KIND_LABEL[res.kind]} as of ${d.end} processed`); await reload(); resolve(); } }; };
         const dlg = LM.review(info());
       }); }
 
       const body = h('div');
-      const tabsAll = ['Production', 'Projects', 'New products', 'Machine purchases', 'Risks & food safety', 'Uploads'];
+      const tabsAll = ['New factory', 'Production', 'Projects', 'New products', 'Machine purchases', 'Risks & food safety', 'Uploads'];
       function draw() {
         LM.killCharts();
         panel.replaceChildren(h('div', { class: 'head' }, h('h2', {}, 'Bakery factory'), h('span', { class: 'sub' }, 'Upload the factory report, machine purchase plan, risk assessments and food safety issues, together or one by one.'), h('div', { class: 'spacer' }), LM.filePicker(uploadMany, 'Upload bakery files', true, '.xlsx,.xls,.ods,.pptx')), body);
         LM.dropZone(panel, uploadMany, true);
         if (!sets.length) return body.replaceChildren(h('div', { class: 'empty' }, h('h3', {}, 'No bakery factory files uploaded yet'), h('div', { style: 'display:inline-grid;gap:4px;text-align:left' }, Object.values(KIND_LABEL).map((t) => h('div', {}, h('b', {}, t))))));
         const rep = latest('report'); const asOf = rep ? rep.end : null;
-        body.replaceChildren(h('div', { class: 'subtabs' }, tabsAll.map((t) => h('button', { class: t === sub ? 'on' : '', onclick: () => { sub = t; draw(); } }, t))), { Overview: overview, Production: production, Projects: projects, 'New products': npd, 'Machine purchases': machines, 'Risks & food safety': risks, Uploads: uploads }[sub](rep, asOf));
+        body.replaceChildren(h('div', { class: 'subtabs' }, tabsAll.map((t) => h('button', { class: t === sub ? 'on' : '', onclick: () => { sub = t; draw(); } }, t))), { Overview: overview, Production: production, Projects: projects, 'New products': npd, 'Machine purchases': machines, 'New factory': newFactory, 'Risks & food safety': risks, Uploads: uploads }[sub](rep, asOf));
       }
       const missing = (k) => h('div', { class: 'banner' }, `No ${KIND_LABEL[k].toLowerCase()} uploaded yet.`);
       const asOfLine = (ds) => (ds ? h('div', { class: 'sub', style: 'margin-bottom:8px' }, `${KIND_LABEL[kindOf(ds)]} as of ${dstr(ds.end)} · ${ds.fileName} · uploaded ${ds.uploadedAt.slice(0, 16).replace('T', ' ')}`) : null);
+
+      /* ---------- New factory: equipment plan & readiness ---------- */
+      let eqQ = '', eqF = 'All';
+      function newFactory() {
+        const ds = latest('equipment'); if (!ds) return missing('equipment'); const D = ds.data; const asOf = ds.end; const L = D.lists;
+        const stOf = (r) => (r.kind === 'transfer' ? (r.install && r.install < asOf ? 'Transfer date passed' : 'Transfer planned') : /received/i.test(r.statusText) ? 'Received' : r.delivery ? (r.delivery < asOf ? 'Delivery date passed' : 'Delivery planned') : r.statusText ? r.statusText : 'No date yet');
+        const COL = { Received: 'new', 'Delivery planned': '', 'Transfer planned': '', 'No date yet': 'closed', 'Delivery date passed': 'closed', 'Transfer date passed': 'closed' };
+        const sp = (t) => h('span', { class: 'pill ' + (COL[t] != null ? COL[t] : ''), style: /planned/i.test(t) ? 'background:var(--warn-bg);color:var(--warn)' : '' }, t);
+        const R = L.flatMap((l) => l.rows.map((r) => ({ ...r, list: l.title, sheet: l.sheet, st: stOf(r), when: r.kind === 'transfer' ? r.install || r.transfer : r.delivery })));
+        const rec = R.filter((r) => r.st === 'Received'), pend = R.filter((r) => r.st !== 'Received');
+        const wsp = (t) => h('span', { class: 'pill ' + (/hold/i.test(t) ? 'closed' : /scheduled|installation/i.test(t) ? 'new' : ''), style: /awaiting|fabricat/i.test(t) ? 'background:var(--warn-bg);color:var(--warn)' : '' }, t);
+        const up = R.filter((r) => r.when && r.st !== 'Received').sort((a, b) => (a.when < b.when ? -1 : 1)); const byDate = {}; up.forEach((r) => (byDate[r.when] = byDate[r.when] || []).push(r));
+        const src = D.sources.map((s) => { const Ls = R.filter((r) => r.sheet === s.sheet); return { ...s, rec: Ls.filter((r) => r.st === 'Received').length, recU: sum(Ls.filter((r) => r.st === 'Received'), (r) => r.qty), pend: Ls.filter((r) => r.st !== 'Received').length }; });
+        const sb = h('div', { class: 'chart', style: `height:${Math.max(220, src.length * 34 + 60)}px` });
+        const cols = [{ k: 'name', label: 'Equipment', l: 1, cls: 'wrap' }, { k: 'qty', label: 'Qty', fmt: num }, { k: 'list', label: 'Source', l: 1, cls: 'wrap' }, { k: 'area', label: 'Area / destination', l: 1, cls: 'wrap' }, { k: 'source', label: 'Supplier / from', l: 1, cls: 'wrap' }, { k: 'st', label: 'Status', l: 1, fmt: sp }, { k: 'when', label: 'Date', l: 1, fmt: (v, r) => (r.kind === 'transfer' ? `${dstr(r.transfer)}${r.install && r.install !== r.transfer ? ' → install ' + dstr(r.install) : ''}` : v ? dstr(v) : '–') }, { k: 'remarks', label: 'Remarks', l: 1, cls: 'wrap' }];
+        const tbl = LM.table(cols, R, { sort: null }); const cnt = h('span', { class: 'sub' });
+        const apply = () => { const q = eqQ.toLowerCase(); const x = R.filter((r) => (eqF === 'All' || (eqF === 'Not received yet' ? r.st !== 'Received' : r.list === eqF)) && (!q || `${r.name} ${r.area} ${r.source} ${r.remarks}`.toLowerCase().includes(q))); tbl.redraw(x); cnt.textContent = `${x.length} of ${R.length} lines`; };
+        const el = h('div', {}, asOfLine(ds), h('div', { class: 'sub', style: 'margin:-4px 0 8px' }, D.statusLine),
+          h('div', { class: 'grid kpis' }, kpi('Equipment lines', num(R.length), `${num(sum(R, (r) => r.qty))} units${D.total ? ` · Overview: ${D.total.lines} / ${D.total.units}` : ''}`), kpi('Received', num(rec.length), `${num(sum(rec, (r) => r.qty))} units`), kpi('Still to come', num(pend.length), `${pend.filter((r) => r.kind === 'transfer').length} transfers · ${pend.filter((r) => r.kind !== 'transfer' && r.delivery).length} deliveries dated · ${pend.filter((r) => r.st === 'No date yet').length} with no date`), up.length ? kpi('Next date', dstr(up[0].when), `${byDate[up[0].when].length} line(s)`) : null, up.length ? kpi('Last planned date', dstr(up[up.length - 1].when), 'everything in place by then') : null, kpi('Workstreams', D.work.length, `${D.work.filter((w) => /hold/i.test(w.status)).length} on hold`)),
+          card(`Readiness & construction status${D.statusLine ? ' · ' + (/status update:\s*([^|]+)/i.exec(D.statusLine) || [, ''])[1].trim() : ''}`, LM.table([{ k: 'name', label: 'Workstream', l: 1 }, { k: 'update', label: 'Latest update', l: 1, cls: 'wrap' }, { k: 'status', label: 'Status', l: 1, fmt: wsp }, { k: 'eta', label: 'Target / ETA', l: 1 }], D.work, { sort: null })),
+          h('div', { class: 'grid half', style: 'margin-bottom:12px' }, card('Equipment by source', LM.table([{ k: 'name', label: 'Source', l: 1, cls: 'wrap' }, { k: 'lines', label: 'Lines', fmt: num }, { k: 'units', label: 'Units', fmt: num }, { k: 'rec', label: 'Received (lines)', fmt: num }, { k: 'pend', label: 'Still to come', fmt: num }], [...src, ...(D.total ? [{ name: 'Total', lines: D.total.lines, units: D.total.units, rec: sum(src, (x) => x.rec), pend: sum(src, (x) => x.pend) }] : [])], { sort: null })), card('Received vs still to come (lines)', sb)),
+          card(`Coming up (${up.length} lines)`, up.length ? h('div', { class: 'grid', style: 'grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr))' }, Object.entries(byDate).map(([d, a]) => h('div', { class: 'card', style: 'box-shadow:none' }, h('b', {}, `${dstr(d)} · ${a.length} line(s)`), h('ul', { class: 'findings', style: 'margin-top:4px' }, a.map((r) => h('li', {}, `${r.name} × ${r.qty} — ${r.kind === 'transfer' ? 'transfer from ' + r.source.replace(/\s*factory$/i, '') : r.source}`)))))) : h('div', { class: 'sub' }, 'Nothing dated is still to come.')),
+          card('All equipment', h('div', { class: 'tools' }, h('input', { type: 'search', class: 'sel', placeholder: 'Search equipment, area, supplier…', value: eqQ, oninput: (e) => { eqQ = e.target.value; apply(); } }), h('select', { class: 'sel', onchange: (e) => { eqF = e.target.value; apply(); } }, ['All', 'Not received yet', ...L.map((l) => l.title)].map((x) => h('option', { selected: x === eqF }, x))), cnt), tbl));
+        setTimeout(() => { apply(); LM.chart(sb, { type: 'bar', data: { labels: src.map((x) => x.name), datasets: [{ label: 'Received', data: src.map((x) => x.rec), backgroundColor: '#1d7a46' }, { label: 'Still to come', data: src.map((x) => x.pend), backgroundColor: '#c98a1b' }] }, options: { indexAxis: 'y', plugins: { legend: { position: 'bottom' } }, scales: { x: { stacked: true, ticks: { precision: 0 } }, y: { stacked: true } } } }); });
+        return el;
+      }
 
       /* ---------- Overview ---------- */
       function overview(rep, asOf) {
