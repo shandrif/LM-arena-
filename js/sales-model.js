@@ -3,13 +3,6 @@
   const LM = (root.LM = root.LM || {});
   const { norm, similarity } = LM;
 
-  /* Half Million+ (HM+) part of each day's sales, in files from the week of 6–12 Dec 2026 on. Optional: older files have no such columns.
-     APC without HM+ = (net sales − HM+ sales) ÷ (bills − HM+ bills). A file with HM+ bills but no HM+ sales column counts HM+ sales as 0. */
-  const HM_COLS = {
-    hmSales: { label: 'HM+ sales', aliases: ['HM+ net sales', 'HM Plus sales', 'Half Million+ sales', 'Half Million+ net sales', 'Half Million Plus sales'], type: 'num', required: false, missingLevel: 'info' },
-    hmBills: { label: 'HM+ bills', aliases: ['HM+ transactions', 'HM+ checks', 'HM+ tickets', 'HM Plus bills', 'HM Plus transactions', 'Half Million+ bills', 'Half Million+ transactions', 'Half Million Plus bills', 'Half Million Plus transactions'], type: 'num', required: false, missingLevel: 'info' },
-  };
-
   const spec = {
     id: 'sales', label: 'Sales',
     sheets: {
@@ -19,7 +12,6 @@
           store: { label: 'Store', aliases: ['Branch', 'Store name', 'Branch name'], type: 'text', required: true },
           sales: { label: 'Net sales', aliases: ['Sales', 'Net amount'], type: 'num', required: true },
           bills: { label: 'Bills', aliases: ['Transactions', 'Tickets', 'Receipts', 'Invoices'], type: 'num', required: true },
-          ...HM_COLS,
         } },
       ly: { label: 'last-year daily sales', names: ['Data LY', 'Data 2025', 'LY'], required: false, keyCol: 'day',
         cols: {
@@ -27,7 +19,6 @@
           store: { label: 'Store', aliases: ['Branch', 'Store name', 'Branch name'], type: 'text', required: true },
           sales: { label: 'Net sales', aliases: ['Sales', 'Net amount'], type: 'num', required: true },
           bills: { label: 'Bills', aliases: ['Transactions', 'Tickets', 'Receipts', 'Invoices'], type: 'num', required: true },
-          ...HM_COLS,
         } },
       items: { label: 'item group sales', names: ['Data Items', 'Data Item Group Sales', 'Items'], required: false, keyCol: 'store',
         cols: {
@@ -71,9 +62,8 @@
   /** Turns analysed rows into the dataset we store. */
   function build(parsed, template, overrides) {
     const canon = groupCanonicalizer({ ...template, groupAliases: { ...(template.groupAliases || {}), ...((overrides && overrides.groupAliases) || {}) } });
-    const rowsOf = (p) => { if (!p) return []; const hm = p.colMap && 'hmBills' in p.colMap; // HM+ figures are kept only when the file has an HM+ bills column
-      return p.rows.map((r) => ({ day: r.day, store: r.store, sales: r.sales, bills: r.bills, ...(hm ? { hmSales: r.hmSales || 0, hmBills: r.hmBills || 0 } : {}) })); };
-    const ty = rowsOf(parsed.ty), ly = rowsOf(parsed.ly);
+    const ty = (parsed.ty ? parsed.ty.rows : []).map((r) => ({ day: r.day, store: r.store, sales: r.sales, bills: r.bills }));
+    const ly = (parsed.ly ? parsed.ly.rows : []).map((r) => ({ day: r.day, store: r.store, sales: r.sales, bills: r.bills }));
     const items = (parsed.items ? parsed.items.rows : []).map((r) => ({ store: r.store, group: canon(r.group), item: r.item, qty: r.qty, sales: r.sales }));
     const days = ty.map((r) => r.day).sort();
     return { ty, ly, items, start: days[0] || null, end: days[days.length - 1] || null };
@@ -115,8 +105,6 @@
     if (odd.length && vals.length > 3) add('warn', `Unusual daily total(s) vs the period median (${Math.round(med).toLocaleString()}): ${odd.map(([d, v]) => `${d} = ${Math.round(v).toLocaleString()}`).slice(0, 4).join('; ')}.`);
     const zeroBills = ds.ty.filter((r) => r.sales > 0 && !(r.bills > 0)).length;
     if (zeroBills) add('warn', `${zeroBills} row(s) have sales but zero bills, so average check cannot be calculated for them.`);
-    const hmOver = ds.ty.filter((r) => r.hmBills > (r.bills || 0) || r.hmSales > r.sales).length;
-    if (hmOver) add('warn', `${hmOver} row(s) have more HM+ bills or HM+ sales than the row's total, so APC without HM+ will be off for them.`);
 
     // ---- excluded branches ----
     const ex = [...new Set([...ds.ty, ...ds.ly, ...ds.items].map((r) => r.store).filter((s) => EXCLUDED.test(s)))];
@@ -255,9 +243,9 @@
       hasLy: ds.ly.length > 0,
       lyAvg: lyBillsTot ? lySalesTot / lyBillsTot : null,
     };
-    // APC without HM+ (only when the file has HM+ columns)
-    const exHm = (rows) => { if (!rows.length || !rows.some((r) => 'hmBills' in r)) return null; const s = sum(rows, (r) => r.sales - (r.hmSales || 0)), b = sum(rows, (r) => (r.bills || 0) - (r.hmBills || 0)); return { sales: s, bills: b, avg: b > 0 ? s / b : null, hmBills: sum(rows, (r) => r.hmBills), hmSales: sum(rows, (r) => r.hmSales) }; };
-    k.exHm = exHm(ds.ty); k.lyExHm = exHm(ds.ly);
+    // APC without HM+: the Half Million+ subscription items ("1/2M plus …" in Data Items) are taken out, each one sold counted as one transaction
+    const hm = ds.items.filter((r) => isHmPlus(r.item));
+    if (hm.length) { const hs = sum(hm, (r) => r.sales), hq = sum(hm, (r) => r.qty); k.exHm = { sales: total - hs, bills: bills - hq, avg: bills - hq > 0 ? (total - hs) / (bills - hq) : null, hmBills: hq, hmSales: hs }; }
     k.avgYoy = k.lyAvg && k.avg ? k.avg / k.lyAvg - 1 : null; k.billsYoy = lyBillsTot ? bills / lyBillsTot - 1 : null;
     // same-date comparison (only days that have a last-year match) so partial coverage does not distort the comparison
     const matched = days.filter((d) => d.ly); k.matchedDays = matched.length; k.totalDays = days.length;
@@ -278,6 +266,8 @@
     const net = { ty: prof(Object.fromEntries(days.map((d) => [d.day, d.sales])), null, null), ly: prof(lyNet, lyFrom, lyTo) };
     return { k, branches, days, lyDays, dow, stores, net, WEEK, groups: groups.arr, items: itemsR.arr, itemsTotal: itemsR.total };
   }
+
+  const isHmPlus = (name) => /1\/2\s*m\s*plus|half\s*million\s*(plus|\+)|اشتراك بلس/i.test(name);
 
   /* ---------- mugs: every item whose name says "Mug", grouped into families ----------
      Left out: free refills ("Repeated Hot/Cold Mug", 0 SAR) and refill drinks ("Non HM Mug … Refill").

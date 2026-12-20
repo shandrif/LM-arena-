@@ -131,7 +131,7 @@
         const guess = unmatched.map((h) => [h, similarity(h, cs.label)]).sort((a, b) => b[1] - a[1])[0];
         const hint = guess && guess[1] >= 0.5 ? ` Closest column in the file: "${guess[0]}".` : '';
         issues.push({
-          level: cs.required ? 'error' : cs.missingLevel || 'warn', code: 'col-missing', sheet: sk,
+          level: cs.required ? 'error' : 'warn', code: 'col-missing', sheet: sk,
           msg: `Sheet "${name}": column "${cs.label}" not found.${hint}`,
           fix: { type: 'col', id: `${sk}.${ck}`, options: unmatched, suggest: guess && guess[1] >= 0.5 ? guess[0] : null, label: `Treat as "${cs.label}"` },
         });
