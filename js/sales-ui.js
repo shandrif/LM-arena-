@@ -96,9 +96,9 @@
           h('p', { class: 'sub' }, 'Drop the Sales Performance Report (.xlsx) here, or use the Upload button.'),
           h('p', { class: 'sub' }, 'Expected sheets: Data TY (Day, Store, Net sales, Bills), Data LY (same, last year), Data Items (Store, Order type, Item group, Item, Qty, Net sales).')));
         const c = S.compute(ds);
-        const tabs = ['Days', 'Branches', 'Item groups', 'Items', 'Heat map', 'Sales by aggregators', 'Uploads'];
+        const tabs = ['Days', 'Branches', 'Item groups', 'Items', '1/2M+', 'Heat map', 'Sales by aggregators', 'Uploads'];
         const st = h('div', { class: 'subtabs' }, tabs.map((t) => h('button', { class: t === sub ? 'on' : '', onclick: () => { sub = t; draw(); } }, t)));
-        const v = { Overview: overview, Days: days, Branches: branches, 'Item groups': groups, Items: items, 'Heat map': heat, 'Sales by aggregators': aggView, Uploads: uploads }[sub](ds, c);
+        const v = { Overview: overview, Days: days, Branches: branches, 'Item groups': groups, Items: items, '1/2M+': hmPlus, 'Heat map': heat, 'Sales by aggregators': aggView, Uploads: uploads }[sub](ds, c);
         body.replaceChildren(h('div', { class: 'sub', style: 'margin-bottom:8px' }, `Report ${ds.start} → ${ds.end} · ${ds.fileName} · uploaded ${ds.uploadedAt.slice(0, 16).replace('T', ' ')}`), st, v);
       }
 
@@ -188,10 +188,16 @@
       function compareCard(c) {
         const k = c.k; const sd = { ty: { n: 0, sales: 0 }, ly: { n: 0, sales: 0 } }; c.stores.forEach((x) => { ['ty', 'ly'].forEach((y) => { sd[y].n += x[y].n; sd[y].sales += x[y].sales; }); }); const nd = k.matchedDays || 1; const partial = k.matchedDays < k.totalDays;
         const rows = [['Net sales (SAR)', k.sales, k.lySales, num], ['Transactions', k.bills, k.lyBills, num], ['Average check (SAR)', k.avg, k.lyAvg, num2], ['Branches trading', k.branches, k.lyBranches, num], ['Average sales per branch (SAR)', k.branches ? k.sales / k.branches : null, k.lyBranches ? k.lySales / k.lyBranches : null, num], ['Average daily sales (SAR)', c.days.length ? k.sales / c.days.length : null, c.lyDays.length ? k.lySales / c.lyDays.length : null, num], ['Average daily sales per store (SAR)', sd.ty.n ? sd.ty.sales / sd.ty.n : null, sd.ly.n ? sd.ly.sales / sd.ly.n : null, num], ['Average daily transactions', c.days.length ? k.bills / c.days.length : null, c.lyDays.length ? k.lyBills / c.lyDays.length : null, num]];
+        if (k.exHm) { rows[2][0] = 'APC with HM+ (SAR)'; rows.splice(3, 0, ['APC without HM+ (SAR)', k.exHm.avg, null, num2]); }
+        // network staff figures: the stores that have a headcount, their average daily sales (and transactions) added up ÷ their staff added up
+        const staff = hc ? Object.fromEntries(hc.data.rows.map((r) => [r.key, r.total])) : null; const ws = staff ? c.stores.filter((x) => staff[x.key] > 0 && x.ty.avg != null) : []; const staffN = ws.reduce((t, x) => t + staff[x.key], 0);
+        if (staffN) rows.push(['Average daily sales per staff, network (SAR)', ws.reduce((t, x) => t + x.ty.avg, 0) / staffN, null, num], ['Average daily transactions per staff, network', ws.reduce((t, x) => t + (x.ty.billsAvg || 0), 0) / staffN, null, num2]);
         return h('div', { class: 'card', style: 'margin-bottom:12px' }, h('h3', {}, 'This year vs last year'),
           h('table', { class: 't' }, h('thead', {}, h('tr', {}, ['Metric', 'This year', 'Last year', 'Change', 'Change %'].map((t, i) => h('th', { class: i ? '' : 'l' }, t)))),
             h('tbody', {}, rows.map(([l, a, b, f]) => h('tr', {}, h('td', { class: 'l' }, l), h('td', {}, a == null ? '–' : f(a)), h('td', {}, b == null ? '–' : f(b)), h('td', {}, diff(a, b, f)), h('td', {}, a != null && b ? delta(a / b - 1) : '–'))))),
           sd.ty.n ? h('div', { class: 'sub', style: 'margin-top:6px' }, `Average daily sales per store = net sales of all stores ÷ store-days with sales (a store counts once for each day it sold; days without sales are left out). This year: SAR ${num(sd.ty.sales)} ÷ ${num(sd.ty.n)} store-days = SAR ${num(sd.ty.sales / sd.ty.n)}${sd.ly.n ? `. Last year (same dates): SAR ${num(sd.ly.sales)} ÷ ${num(sd.ly.n)} = SAR ${num(sd.ly.sales / sd.ly.n)}` : ''}.`) : null,
+          k.exHm ? h('div', { class: 'sub', style: 'margin-top:6px' }, `APC without HM+ = (net sales − HM+ sales) ÷ (transactions − HM+ items sold), the HM+ items being the “1/2M plus” subscription drinks in Data Items, each counted as one transaction. This year: SAR ${num(k.exHm.sales)} ÷ ${num(k.exHm.bills)} (${num(k.exHm.hmBills)} HM+ drinks, SAR ${num(k.exHm.hmSales)} left out). Last year has no item data.`) : null,
+          staffN ? h('div', { class: 'sub', style: 'margin-top:6px' }, `Per staff, network = the ${ws.length} stores with a headcount: their average daily sales (or transactions) added up ÷ their ${num(staffN)} staff (all roles, headcount ${hc.data.period || hc.end}). Not shown for last year: there is no last-year headcount.`) : null,
           partial ? h('div', { class: 'sub', style: 'margin-top:6px' }, `Last-year data matches only ${k.matchedDays} of ${k.totalDays} days; on those matched days sales are ${k.mLySales ? delta(k.mSales / k.mLySales - 1) : '–'} and transactions ${k.mLyBills ? delta(k.mBills / k.mLyBills - 1) : '–'}.`) : null);
       }
       function dailyChart(host, c) { dailyMetric(host, c, 'sales', 'sales', 'Net sales'); }
@@ -249,6 +255,17 @@
         const cols = [{ k: 'name', label: 'Item group', l: 1, cls: 'wrap' }, { k: 'sales', label: 'Net sales', fmt: num }, { k: 'qty', label: 'Quantity', fmt: num }, { k: 'share', label: 'Share', fmt: pct0 }, { k: 'cum', label: 'Cumulative', fmt: pct0 }];
         const el = h('div', {}, h('div', { class: 'card', style: 'margin-bottom:12px' }, h('div', { class: 'chart', id: 'c3' })), LM.table(cols, c.groups, { sort: 'sales' }));
         setTimeout(() => groupChart(el.querySelector('#c3'), c)); return el;
+      }
+      /* Half Million+ subscription items only, per branch and item. Data Items has no day, so the date is the report period. */
+      function hmPlus(ds) {
+        const M = {}; (ds.items || []).filter((r) => S.isHmPlus(r.item)).forEach((r) => { const x = (M[r.store + '|' + r.item] = M[r.store + '|' + r.item] || { date: ds.start === ds.end ? ds.start : `${ds.start} → ${ds.end}`, item: r.item, branch: r.store, guests: 0, sales: 0 }); x.guests += r.qty || 0; x.sales += r.sales || 0; });
+        const rows = Object.values(M); if (!rows.length) return h('div', { class: 'banner' }, 'This report has no 1/2M+ items.');
+        const cols = [{ k: 'date', label: 'Date', l: 1 }, { k: 'item', label: 'Item', l: 1, cls: 'wrap' }, { k: 'branch', label: 'Branch', l: 1, cls: 'wrap' }, { k: 'guests', label: 'Guest count', fmt: num }, { k: 'sales', label: 'Net sales', fmt: num }];
+        const search = h('input', { type: 'search', placeholder: 'Search branch or item…' }); const tbl = LM.table(cols, rows, { sort: 'sales' });
+        const tot = (a) => `${num(a.reduce((t, x) => t + x.guests, 0))} guests · SAR ${num(a.reduce((t, x) => t + x.sales, 0))}`; const sum = h('span', { class: 'sub' }, tot(rows));
+        search.oninput = () => { const q = search.value.toLowerCase(); const f = rows.filter((x) => (x.branch + ' ' + x.item).toLowerCase().includes(q)); tbl.redraw(f); sum.textContent = tot(f); };
+        return h('div', {}, h('div', { class: 'tools' }, search, sum, h('button', { class: 'btn small', onclick: () => LM.csv(cols, rows, `half-million-plus-${ds.start}.csv`) }, 'Export CSV')), tbl,
+          h('div', { class: 'sub', style: 'margin-top:6px' }, 'Items named “1/2M plus” from Data Items. Guest count = quantity sold (one guest per drink). The sales file gives item sales for the whole report period, not per day, so Date shows the period.'));
       }
       function items(ds, c) {
         if (!c.items.length) return h('div', { class: 'banner' }, 'This report has no item data.');

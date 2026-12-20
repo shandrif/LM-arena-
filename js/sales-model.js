@@ -173,12 +173,12 @@
     const B = {}; // key -> {name, sales, bills, lySales, lyBills, days:{}}
     const get = (store) => {
       const k = branchKey(store);
-      if (!B[k]) B[k] = { key: k, name: store, sales: 0, bills: 0, lySales: 0, lyBills: 0, days: {}, lyDayMap: {} };
+      if (!B[k]) B[k] = { key: k, name: store, sales: 0, bills: 0, lySales: 0, lyBills: 0, days: {}, billDays: {}, lyDayMap: {} };
       return B[k];
     };
     const D = {};
     ds.ty.forEach((r) => {
-      const b = get(r.store); b.name = r.store; b.sales += r.sales; b.bills += r.bills || 0; b.days[r.day] = (b.days[r.day] || 0) + r.sales;
+      const b = get(r.store); b.name = r.store; b.sales += r.sales; b.bills += r.bills || 0; b.days[r.day] = (b.days[r.day] || 0) + r.sales; b.billDays[r.day] = (b.billDays[r.day] || 0) + (r.bills || 0);
       const d = (D[r.day] = D[r.day] || { day: r.day, sales: 0, bills: 0 }); d.sales += r.sales; d.bills += r.bills || 0;
     });
     const LD = {};
@@ -243,6 +243,9 @@
       hasLy: ds.ly.length > 0,
       lyAvg: lyBillsTot ? lySalesTot / lyBillsTot : null,
     };
+    // APC without HM+: the Half Million+ subscription items ("1/2M plus …" in Data Items) are taken out, each one sold counted as one transaction
+    const hm = ds.items.filter((r) => isHmPlus(r.item));
+    if (hm.length) { const hs = sum(hm, (r) => r.sales), hq = sum(hm, (r) => r.qty); k.exHm = { sales: total - hs, bills: bills - hq, avg: bills - hq > 0 ? (total - hs) / (bills - hq) : null, hmBills: hq, hmSales: hs }; }
     k.avgYoy = k.lyAvg && k.avg ? k.avg / k.lyAvg - 1 : null; k.billsYoy = lyBillsTot ? bills / lyBillsTot - 1 : null;
     // same-date comparison (only days that have a last-year match) so partial coverage does not distort the comparison
     const matched = days.filter((d) => d.ly); k.matchedDays = matched.length; k.totalDays = days.length;
@@ -257,11 +260,14 @@
     const prof = (map, from, to) => { const o = { n: 0, sales: 0, dow: {} }; WEEK.forEach((w) => (o.dow[w] = { n: 0, sales: 0 }));
       Object.entries(map).forEach(([day, v]) => { if (!(v > 0) || (from && day < from) || (to && day > to)) return; o.n++; o.sales += v; const w = o.dow[DOW[dayOfWeek(day)]]; w.n++; w.sales += v; });
       o.avg = o.n ? o.sales / o.n : null; WEEK.forEach((w) => (o.dow[w].avg = o.dow[w].n ? o.dow[w].sales / o.dow[w].n : null)); return o; };
-    const stores = branches.filter((b) => b.sales > 0 || b.lySales > 0).map((b) => { const ty = prof(b.days, null, null), ly = prof(b.lyDayMap, lyFrom, lyTo); return { key: b.key, name: b.name, ty, ly, yoy: ty.avg && ly.avg ? ty.avg / ly.avg - 1 : null, rawSales: b.sales, nonPositive: Object.values(b.days).filter((v) => !(v > 0)).length }; }).sort((a, b) => (b.ty.avg || 0) - (a.ty.avg || 0));
+    const stores = branches.filter((b) => b.sales > 0 || b.lySales > 0).map((b) => { const ty = prof(b.days, null, null), ly = prof(b.lyDayMap, lyFrom, lyTo); ty.billsAvg = ty.n ? Object.entries(b.billDays).reduce((t, [d, v]) => t + (b.days[d] > 0 ? v : 0), 0) / ty.n : null; // transactions per day the store sold
+      return { key: b.key, name: b.name, ty, ly, yoy: ty.avg && ly.avg ? ty.avg / ly.avg - 1 : null, rawSales: b.sales, nonPositive: Object.values(b.days).filter((v) => !(v > 0)).length }; }).sort((a, b) => (b.ty.avg || 0) - (a.ty.avg || 0));
     const netD = {}; ds.ty.forEach((r) => { netD[r.day] = 1; }); const lyNet = {}; ds.ly.forEach((r) => { if ((!lyFrom || r.day >= lyFrom) && (!lyTo || r.day <= lyTo)) lyNet[r.day] = (lyNet[r.day] || 0) + r.sales; });
     const net = { ty: prof(Object.fromEntries(days.map((d) => [d.day, d.sales])), null, null), ly: prof(lyNet, lyFrom, lyTo) };
     return { k, branches, days, lyDays, dow, stores, net, WEEK, groups: groups.arr, items: itemsR.arr, itemsTotal: itemsR.total };
   }
+
+  const isHmPlus = (name) => /1\/2\s*m\s*plus|half\s*million\s*(plus|\+)|اشتراك بلس/i.test(name);
 
   /* ---------- mugs: every item whose name says "Mug", grouped into families ----------
      Left out: free refills ("Repeated Hot/Cold Mug", 0 SAR) and refill drinks ("Non HM Mug … Refill").
@@ -294,5 +300,5 @@
     return { total, qty, avg: qty ? total / qty : null, share: allSales ? total / allSales : null, items, families, stores, storesSelling: stores.filter((x) => x.sales > 0).length };
   }
 
-  LM.sales = { WEEK: ['Sat', 'Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri'], spec, defaultTemplate, build, checks, compute, mugs, readSummaryTiles, branchKey, addYears, DOW };
+  LM.sales = { isHmPlus, WEEK: ['Sat', 'Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri'], spec, defaultTemplate, build, checks, compute, mugs, readSummaryTiles, branchKey, addYears, DOW };
 })(typeof window !== 'undefined' ? window : globalThis);
