@@ -146,7 +146,7 @@
       const data = rows.slice();
       if (sk) data.sort((a, b) => { const x = a[sk], y = b[sk]; if (x == null) return 1; if (y == null) return -1; return (typeof x === 'string' ? x.localeCompare(y) : x - y) * dir; });
       const lim = o.limit || data.length;
-      body.replaceChildren(...data.slice(0, lim).map((r) => h('tr', {}, cols.map((c) => { const v = c.fmt ? c.fmt(r[c.k], r) : r[c.k]; return h('td', { class: (c.l ? 'l ' : '') + (c.cls || '') }, v); }))));
+      body.replaceChildren(...data.slice(0, lim).map((r) => h('tr', o.onRow ? { class: 'clickable', title: o.rowTitle || '', onclick: () => o.onRow(r) } : {}, cols.map((c) => { const v = c.fmt ? c.fmt(r[c.k], r) : r[c.k]; return h('td', { class: (c.l ? 'l ' : '') + (c.cls || '') }, v); }))));
       head.querySelectorAll('.arr').forEach((a) => (a.textContent = ''));
       const th = head.querySelector(`[data-k="${sk}"] .arr`); if (th) th.textContent = dir < 0 ? '▼' : '▲';
     };
