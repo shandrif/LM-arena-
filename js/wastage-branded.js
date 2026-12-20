@@ -77,6 +77,25 @@
     const red = (p) => (p > 0.05 ? 'color:var(--bad, #b3261e);font-weight:700' : p > 0.03 ? 'color:var(--warn);font-weight:600' : '');
     const linesOf = (f) => D.lines.filter(f); const itemTable = (L) => { const m = new Map(); L.forEach((l) => { const o = m.get(l[0]) || { v: 0, q: 0, n: 0 }; o.v += l[5]; o.q += l[2]; o.n++; m.set(l[0], o); }); const tot = L.reduce((t, l) => t + l[5], 0);
       return LM.table([{ k: 'name', label: 'Item', l: 1, cls: 'wrap' }, { k: 'cat', label: 'Category', l: 1 }, { k: 'q', label: 'Quantity', fmt: (v, r) => `${(+v).toLocaleString('en-US', { maximumFractionDigits: 2 })} ${r.uom}` }, { k: 'n', label: 'Lines', fmt: num }, { k: 'v', label: 'Waste (SAR)', fmt: (v) => (+v).toLocaleString('en-US', { maximumFractionDigits: 2 }) }, { k: 'sh', label: 'Share', fmt: (v) => pc(v, 1) }], [...m.entries()].map(([i, o]) => ({ name: D.items[i].name, cat: D.items[i].cat, uom: D.items[i].uom, ...o, sh: tot ? o.v / tot : null })).sort((a, b) => b.v - a.v), { sort: null }); };
+    /* one branch in detail: its totals, waste by category, by day and every item it wrote off */
+    function branchModal(b) {
+      const six = D.stores.indexOf(b.storage); const L = linesOf((l) => l[1] === six); const tot = L.reduce((t, l) => t + l[5], 0);
+      const rank = D.branches.slice().sort((x, y) => y.pct - x.pct).findIndex((x) => x.storage === b.storage) + 1;
+      const cat = new Map(D.byCat.map((c) => [c.name, 0])); const day = new Map(D.days.slice().sort().map((d) => [d, 0]));
+      L.forEach((l) => { const c = D.items[l[0]].cat; cat.set(c, (cat.get(c) || 0) + l[5]); const d = D.days[l[4]]; day.set(d, (day.get(d) || 0) + l[5]); });
+      const by = (m, k) => [...m.entries()].map(([name, v]) => ({ [k]: name, v, sh: tot ? v / tot : null, ps: b.net ? v / b.net : null }));
+      const v2 = (v) => (+v).toLocaleString('en-US', { maximumFractionDigits: 2 });
+      const ov = h('div', { class: 'overlay' }); const close = () => ov.remove(); ov.onclick = (e) => { if (e.target === ov) close(); };
+      ov.append(h('div', { class: 'modal', style: 'width:min(1000px,100%)' }, h('div', { class: 'mh' }, h('h3', {}, b.store), h('div', { class: 'sub' }, `${b.storage} · ${ds.start} → ${ds.end}`)),
+        h('div', { class: 'mb' },
+          h('div', { class: 'grid kpis' }, kpi('Waste', `${sar(b.value)} SAR`, `#${rank} of ${D.branches.length} by waste %`), kpi('Waste % of net sales', h('span', { style: red(b.pct) }, pc(b.pct)), `network ${pc(D.grand ? D.grand.pct : null)}`), kpi('Net sales', `${sar(b.net)} SAR`, ''), kpi('Write-off lines', num(L.length), `${new Set(L.map((l) => l[0])).size} items`)),
+          h('div', { class: 'grid half', style: 'margin-bottom:12px' },
+            card('By category', LM.table([{ k: 'name', label: 'Category', l: 1 }, { k: 'v', label: 'Waste (SAR)', fmt: v2 }, { k: 'sh', label: 'Share', fmt: (v) => pc(v, 1) }, { k: 'ps', label: '% of net sales', fmt: (v) => pc(v) }], by(cat, 'name'), { sort: null })),
+            card('By day', LM.table([{ k: 'date', label: 'Date', l: 1 }, { k: 'v', label: 'Waste (SAR)', fmt: v2 }, { k: 'sh', label: 'Share', fmt: (v) => pc(v, 1) }], by(day, 'date'), { sort: null }))),
+          card('Items written off', itemTable(L))),
+        h('div', { class: 'mf' }, h('div', { class: 'sub' }, Math.abs(tot - b.value) > 1 ? `The write-off lines add up to ${sar(tot)} SAR; By Branch says ${sar(b.value)} SAR.` : ''), h('div', { class: 'spacer' }), h('button', { class: 'btn primary', onclick: close }, 'Close'))));
+      document.body.append(ov);
+    }
     let el;
     if (sub === 'Overview') {
       const t10 = D.branches.slice().sort((a, b) => b.pct - a.pct).slice(0, 10);
@@ -89,11 +108,11 @@
     } else if (sub === 'Branches') {
       const q = state.q || ''; const rows = D.branches.map((b) => ({ ...b })); const all = rows; // the grand total is the “Network waste %” tile above
       const cols = [{ k: 'store', label: 'Store', l: 1, fmt: (v, r) => h('span', { style: red(r.pct) }, v) }, { k: 'storage', label: 'Write-off storage', l: 1, cls: 'wrap' }, { k: 'net', label: 'Net sales', fmt: sar }, { k: 'mix', label: 'Mix', fmt: (v) => pc(v) }, { k: 'ps', label: 'P&S', fmt: (v) => pc(v) }, { k: 'cal', label: 'Calibration', fmt: (v) => pc(v) }, { k: 'ops', label: 'Stores Ops', fmt: (v) => pc(v) }, { k: 'value', label: 'Waste (SAR)', fmt: (v) => (+v).toLocaleString('en-US', { maximumFractionDigits: 2 }) }, { k: 'pct', label: 'Waste %', fmt: (v) => h('b', { style: red(v) }, pc(v)) }];
-      const tbl = LM.table(cols, all, { sort: 'pct' }); const cnt = h('span', { class: 'sub' }); const f = (t) => { const x = all.filter((r) => !t || (r.store + ' ' + r.storage).toLowerCase().includes(t.toLowerCase())); tbl.redraw(x); cnt.textContent = `${x.length} rows`; };
+      const tbl = LM.table(cols, all, { sort: 'pct', onRow: (r) => branchModal(r), rowTitle: 'Click to see this branch in detail' }); const cnt = h('span', { class: 'sub' }); const f = (t) => { const x = all.filter((r) => !t || (r.store + ' ' + r.storage).toLowerCase().includes(t.toLowerCase())); tbl.redraw(x); cnt.textContent = `${x.length} rows`; };
       const pick = h('select', { class: 'sel', onchange: (e) => { state.branch = e.target.value; U.redraw(); } }, [h('option', { value: '' }, 'Choose a branch…'), ...D.branches.slice().sort((a, b) => (a.store < b.store ? -1 : 1)).map((b) => h('option', { value: b.storage, selected: state.branch === b.storage }, b.store))]);
       const bsel = D.branches.find((b) => b.storage === state.branch); const six = D.stores.indexOf(state.branch);
       el = h('div', {}, h('div', { class: 'grid kpis' }, kpi('Branches', D.branches.length, ''), kpi('Above 5% of sales', D.branches.filter((b) => b.pct > 0.05).length, D.branches.filter((b) => b.pct > 0.05).map((b) => b.store).join(' · ')), kpi('3–5% of sales', D.branches.filter((b) => b.pct > 0.03 && b.pct <= 0.05).length, ''), kpi('Network waste %', pc(D.grand ? D.grand.pct : null), D.grand ? `${sar(D.grand.value)} of ${sar(D.grand.net)} SAR` : '')),
-        card('Waste % of net sales by branch, split by category', h('div', { class: 'tools' }, h('input', { type: 'search', class: 'sel', placeholder: 'Search branch or storage…', value: q, oninput: (e) => { state.q = e.target.value; f(state.q); } }), cnt), tbl, h('div', { class: 'sub', style: 'margin-top:6px' }, 'Red = above 5% of net sales, amber = 3–5%. Mix + P&S + Calibration + Stores Ops = Waste %.')),
+        card('Waste % of net sales by branch, split by category', h('div', { class: 'tools' }, h('input', { type: 'search', class: 'sel', placeholder: 'Search branch or storage…', value: q, oninput: (e) => { state.q = e.target.value; f(state.q); } }), cnt), tbl, h('div', { class: 'sub', style: 'margin-top:6px' }, 'Click a branch to see its breakdown. Red = above 5% of net sales, amber = 3–5%. Mix + P&S + Calibration + Stores Ops = Waste %.')),
         card('What a branch wrote off', h('div', { class: 'tools' }, pick), bsel && six >= 0 ? h('div', {}, h('div', { class: 'grid kpis' }, kpi('Waste', `${sar(bsel.value)} SAR`, `${pc(bsel.pct)} of ${sar(bsel.net)} SAR net sales`), kpi('Lines', num(D.lines.filter((l) => l[1] === six).length), bsel.storage)), itemTable(linesOf((l) => l[1] === six))) : h('div', { class: 'sub' }, 'Pick a branch to see every item it wrote off this week.')));
       setTimeout(() => f(q));
     } else if (sub === 'Items') {
