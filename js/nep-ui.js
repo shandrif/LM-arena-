@@ -17,15 +17,29 @@
       let sets = [], cur = null, sub = 'Next 6 months', planYear = 'All';
       const reload = async () => { sets = (await LM.db.all('datasets')).filter((d) => d.dept === 'nep').sort((a, b) => (a.end < b.end ? 1 : -1)); if (!sets.find((s) => s.id === cur)) cur = sets[0] ? sets[0].id : null; draw(); };
 
+      const plans = () => sets.filter((x) => x.type !== 'maintenance'); const maints = () => sets.filter((x) => x.type === 'maintenance');
+      async function uploadMaint(file) {
+        let rf; try { rf = await LM.readBinary(file); } catch (e) { return LM.say(e.message); } const ov = {}; const run = () => LM.nepMaint.analyze(rf.buf, rf.name, ov, maints(), rf.hash); let res = await run();
+        const info = () => { const d = res.ds && res.ds.data; return { title: `Review before processing: ${rf.name}`, issues: res.issues,
+          facts: d ? [['Report', 'Maintenance report'], ['Date', res.ds.end], ['Maintenance tasks', d.tasks ? d.tasks.rows.length : 0], ['Regions on the map', d.map ? d.map.rows.length : 0], ['SLA charts', d.sla.length]] : [['Report', 'Not recognised']],
+          approveLabel: res.ds && maints().length ? 'Approve & replace existing' : 'Approve & process',
+          onFix: async (fix, val) => { if (fix.type === 'asOf') ov.asOf = { date: val }; res = await run(); dlg.update(info()); },
+          onApprove: async () => { if (!res.ds || res.issues.some((i) => i.level === 'error')) throw new Error('Fix the errors first.'); const d = res.ds; const old = maints()[0]; // one maintenance report per week
+            if (old) { await LM.db.put('history', { ...old, id: LM.uid(), replacedAt: new Date().toISOString() }); await LM.db.del('datasets', old.id); }
+            const rec = { id: LM.uid(), dept: 'nep', type: 'maintenance', start: d.start, end: d.end, fileName: rf.name, hash: rf.hash, uploadedAt: new Date().toISOString(), data: d.data };
+            await LM.db.put('datasets', rec); sub = 'Maintenance'; LM.toast(`Maintenance report ${d.end} processed`); await reload(); } }; };
+        const dlg = LM.review(info());
+      }
       async function upload(file) {
+        if (/\.pptx$/i.test(file.name)) return uploadMaint(file);
         let rf; try { rf = await LM.readFile(file); } catch (e) { return LM.say(e.message); }
-        const tpl = { dept: 'nep', ...((await LM.db.get('templates', 'nep')) || {}) }; const ov = {}; const run = () => N.analyze(rf.wb, rf.name, ov, tpl, sets, rf.hash); let res = run();
+        const tpl = { dept: 'nep', ...((await LM.db.get('templates', 'nep')) || {}) }; const ov = {}; const run = () => N.analyze(rf.wb, rf.name, ov, tpl, plans(), rf.hash); let res = run();
         const info = () => { const d = res.ds && res.ds.data; const c = res.ds && res.ds.end && d && d.plan ? N.compute(res.ds) : null; return {
           title: `Review before processing: ${rf.name}`, issues: res.issues,
           facts: d ? [['Report date', res.ds.end || '–'], ['Plan months', d.plan ? d.plan.months.length : 0], ['Openings next 6 months', c ? c.upcoming.length : '–'], ['Tracked stores', d.tracker ? d.tracker.reduce((s, x) => s + x.rows.length, 0) : 0]] : [['Report', 'Not recognised']],
-          approveLabel: res.ds && sets.some((s) => s.end === res.ds.end) ? 'Approve & replace existing' : 'Approve & process',
+          approveLabel: res.ds && plans().some((s) => s.end === res.ds.end) ? 'Approve & replace existing' : 'Approve & process',
           onFix: (fix, val) => { if (fix.type === 'asOf') ov.asOf = { date: val }; res = run(); dlg.update(info()); },
-          onApprove: async () => { if (!res.ds || res.issues.some((i) => i.level === 'error')) throw new Error('Fix the errors first.'); const d = res.ds; const old = sets.find((s) => s.end === d.end);
+          onApprove: async () => { if (!res.ds || res.issues.some((i) => i.level === 'error')) throw new Error('Fix the errors first.'); const d = res.ds; const old = plans().find((s) => s.end === d.end);
             if (old) { await LM.db.put('history', { ...old, id: LM.uid(), replacedAt: new Date().toISOString() }); await LM.db.del('datasets', old.id); }
             const rec = { id: LM.uid(), dept: 'nep', type: 'nep', start: d.start, end: d.end, fileName: rf.name, hash: rf.hash, uploadedAt: new Date().toISOString(), data: d.data };
             await LM.db.put('datasets', rec); cur = rec.id; LM.toast(`NEP ${d.end} processed`); await reload(); } }; };
@@ -35,15 +49,17 @@
       const body = h('div');
       function draw() {
         LM.killCharts();
-        const sel = sets.length > 1 ? h('select', { class: 'sel', onchange: (e) => { cur = e.target.value; draw(); } }, sets.map((s) => h('option', { value: s.id, selected: s.id === cur }, 'Plan of ' + s.end))) : null;
-        panel.replaceChildren(h('div', { class: 'head' }, h('h2', {}, 'NEP – Network Expansion Plan'), sel, h('div', { class: 'spacer' }), LM.filePicker(upload, 'Upload NEP file')), body);
+        const sel = plans().length > 1 ? h('select', { class: 'sel', onchange: (e) => { cur = e.target.value; draw(); } }, plans().map((s) => h('option', { value: s.id, selected: s.id === cur }, 'Plan of ' + s.end))) : null;
+        panel.replaceChildren(h('div', { class: 'head' }, h('h2', {}, 'NEP – Network Expansion Plan'), sel, h('div', { class: 'spacer' }), LM.filePicker(upload, 'Upload NEP file (.xlsx) or maintenance report (.pptx)', false, '.xlsx,.xlsm,.xls,.ods,.csv,.pptx')), body);
         LM.dropZone(panel, upload);
-        const ds = sets.find((s) => s.id === cur);
-        if (!ds) return body.replaceChildren(h('div', { class: 'empty' }, h('h3', {}, 'No NEP file uploaded yet'), h('p', { class: 'sub' }, 'Drop the NEP workbook (.xlsx) with the sheets NEP (monthly plan), NSO Tracker and Closures.')));
-        const c = N.compute(ds); if (!c) return body.replaceChildren(h('div', { class: 'banner' }, 'This upload has no monthly plan sheet.'));
-        const tabs = ['Next 6 months', 'Pipeline', 'Plan by month', 'Other', 'Uploads'];
+        const ds = plans().find((s) => s.id === cur) || plans()[0]; const mt = maints()[0];
+        if (!ds && !mt) return body.replaceChildren(h('div', { class: 'empty' }, h('h3', {}, 'No NEP file uploaded yet'), h('p', { class: 'sub' }, 'Drop the NEP workbook (.xlsx) with the sheets NEP (monthly plan), NSO Tracker and Closures, and/or the NE Maintenance Report (.pptx).')));
+        const mTab = () => LM.nepMaint.render(mt, { h, kpi, card, num });
+        const c = ds ? N.compute(ds) : null;
+        if (!c) { const t2 = [...(mt ? ['Maintenance'] : []), 'Uploads']; if (!t2.includes(sub)) sub = t2[0]; return body.replaceChildren(ds ? h('div', { class: 'banner' }, 'The NEP workbook of this week has no monthly plan sheet.') : h('div', { class: 'banner' }, 'No NEP plan workbook (.xlsx) uploaded for this week; the maintenance report is shown below.'), h('div', { class: 'subtabs' }, t2.map((t) => h('button', { class: t === sub ? 'on' : '', onclick: () => { sub = t; draw(); } }, t))), sub === 'Maintenance' ? mTab() : uploads()); }
+        const tabs = ['Next 6 months', 'Pipeline', 'Plan by month', 'Other', ...(mt ? ['Maintenance'] : []), 'Uploads']; if (!tabs.includes(sub)) sub = tabs[0];
         body.replaceChildren(h('div', { class: 'sub', style: 'margin-bottom:8px' }, `Plan as of ${ds.end} · ${ds.fileName} · uploaded ${ds.uploadedAt.slice(0, 16).replace('T', ' ')}`), h('div', { class: 'subtabs' }, tabs.map((t) => h('button', { class: t === sub ? 'on' : '', onclick: () => { sub = t; draw(); } }, t))),
-          { Overview: overview, 'Next 6 months': next6, Pipeline: pipeline, 'Plan by month': planTab, Other: other, Uploads: uploads }[sub](ds, c));
+          { Overview: overview, 'Next 6 months': next6, Pipeline: pipeline, 'Plan by month': planTab, Other: other, Maintenance: mTab, Uploads: uploads }[sub](ds, c));
       }
 
       function trendChart(host, ds, c) {
@@ -107,7 +123,7 @@
       }
 
       function uploads() {
-        return h('div', { class: 'card' }, h('h3', {}, 'Uploaded NEP files'), h('table', { class: 't' }, h('thead', {}, h('tr', {}, ['Plan date', 'File', 'Uploaded', ''].map((t) => h('th', { class: 'l' }, t)))), h('tbody', {}, sets.map((s) => h('tr', {}, h('td', { class: 'l' }, s.end), h('td', { class: 'l' }, s.fileName), h('td', { class: 'l' }, s.uploadedAt.slice(0, 16).replace('T', ' ')),
+        return h('div', { class: 'card' }, h('h3', {}, 'Uploaded NEP files'), h('table', { class: 't' }, h('thead', {}, h('tr', {}, ['Report', 'Date', 'File', 'Uploaded', ''].map((t) => h('th', { class: 'l' }, t)))), h('tbody', {}, sets.map((s) => h('tr', {}, h('td', { class: 'l' }, s.type === 'maintenance' ? 'Maintenance report' : 'NEP plan'), h('td', { class: 'l' }, s.end), h('td', { class: 'l' }, s.fileName), h('td', { class: 'l' }, s.uploadedAt.slice(0, 16).replace('T', ' ')),
           h('td', {}, h('button', { class: 'btn small danger', onclick: async () => { if (await LM.ask(`Delete the NEP of ${s.end}?`)) { await LM.db.del('datasets', s.id); reload(); } } }, 'Delete')))))));
       }
       await reload();

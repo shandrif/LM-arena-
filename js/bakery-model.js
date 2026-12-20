@@ -11,7 +11,7 @@
   const addDays = (d, n) => new Date(Date.parse(d) + n * 86400000).toISOString().slice(0, 10);
   const serial = (v) => (typeof v === 'number' && v > 30000 && v < 70000 ? LM.parseDay(v) : null);
   const today = () => new Date().toISOString().slice(0, 10);
-  const KINDS = { report: 'Factory report (project schedules and daily production)', machines: 'Machine purchase plan', risks: 'Risk assessments', food: 'Food safety issues' };
+  const KINDS = { equipment: 'New factory equipment plan & readiness', report: 'Factory report (project schedules and daily production)', machines: 'Machine purchase plan', risks: 'Risk assessments', food: 'Food safety issues' };
 
   /* ---------- recognition ---------- */
   function sheetKind(wb, sn) {
@@ -26,7 +26,40 @@
   /** -> { kind, sheets? } or null.  rf = {wb,name} for spreadsheets, {slides,name} for decks */
   function detect(rf) {
     if (rf.slides) { const kinds = new Set(); rf.slides.forEach((s) => s.items.filter((i) => i.kind === 'table').forEach((t) => { const k = tableKind(t.rows); if (k) kinds.add(k); })); return kinds.size ? [...kinds][0] : null; }
+    if (isEquipment(rf.wb)) return 'equipment';
     const ks = rf.wb.SheetNames.map((n) => sheetKind(rf.wb, n)); if (ks.includes('machines') && !ks.includes('gantt') && !ks.includes('production')) return 'machines'; if (ks.includes('gantt') || ks.includes('production')) return 'report'; return null;
+  }
+
+  /* ---------- New factory equipment plan & readiness (Overview + one sheet per equipment source) ---------- */
+  const MONL = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+  const isEquipment = (wb) => wb.SheetNames.some((sn) => LM.engine.rowsOf(wb, sn).slice(0, 4).some((r) => (r || []).some((v) => /equipment plan/i.test(String(v || ''))))) && wb.SheetNames.some((sn) => LM.engine.rowsOf(wb, sn).slice(0, 4).some((r) => (r || []).some((v) => /^(equipment|machine) name$/i.test(txt(v)))));
+  const dayOf = (v) => (serial(v) || (/^\d{4}-\d\d-\d\d/.test(String(v || '')) ? String(v).slice(0, 10) : null));
+  function parseEquipment(wb, issues) {
+    const ovn = wb.SheetNames.find((sn) => LM.engine.rowsOf(wb, sn).slice(0, 3).some((r) => (r || []).some((v) => /equipment plan/i.test(String(v || ''))))); const O = LM.engine.rowsOf(wb, ovn).map((r) => (r || []).filter((v) => v != null && String(v).trim() !== ''));
+    const title = txt((O[0] || [])[0]); const sources = []; let total = null; let i = O.findIndex((r) => /^equipment source$/i.test(txt(r[0])));
+    if (i >= 0) for (i = i + 1; i < O.length && O[i].length >= 3 && typeof O[i][1] === 'number'; i++) { const r = O[i]; if (/^total/i.test(txt(r[0]))) total = { lines: r[1], units: r[2] }; else sources.push({ name: txt(r[0]), lines: r[1], units: r[2] }); }
+    const rh = O.findIndex((r) => /readiness/i.test(txt(r[0]))); const stl = O.find((r) => /status update/i.test(txt(r[0]))); let asOf = null, stText = stl ? txt(stl[0]) : '';
+    const dm = /(\d{1,2})\s+([A-Za-z]+)\s+(20\d\d)/.exec(stText); if (dm && MONL.indexOf(dm[2].toLowerCase()) >= 0) asOf = `${dm[3]}-${String(MONL.indexOf(dm[2].toLowerCase()) + 1).padStart(2, '0')}-${dm[1].padStart(2, '0')}`;
+    const work = []; const wh = O.findIndex((r) => /^workstream/i.test(txt(r[0]))); if (wh >= 0) O.slice(wh + 1).forEach((r) => { if (r.length < 2) return; const raw = String(r[0]); const [h1, ...rest] = raw.split('\n'); const dash = /^(.+?)\s+[—–-]\s+(.+)$/.exec(h1); work.push({ name: txt(dash && !rest.length ? dash[1] : h1), update: txt(dash && !rest.length ? dash[2] : rest.join(' ')), status: txt(r[1]), eta: txt(r[2]).replace(/\s{2,}/g, ' ') }); });
+    // one sheet per source
+    const lists = []; wb.SheetNames.filter((sn) => sn !== ovn).forEach((sn) => { const g = LM.engine.rowsOf(wb, sn); const hi = g.findIndex((r) => (r || []).some((v) => /^(equipment|machine) name$/i.test(txt(v)))); if (hi < 0) return; const H = g[hi].map(txt); const ci = (re) => H.findIndex((x) => re.test(x));
+      const c = { no: ci(/^no\.?$/i), name: ci(/^(equipment|machine) name$/i), qty: ci(/^qty$/i), area: ci(/department|area|destination/i), src: ci(/source|supplier/i), st: ci(/planned delivery|^status$/i), dis: ci(/dismantl|transfer date/i), ins: ci(/installation/i), rem: ci(/remark/i) };
+      const name = txt((g.slice(0, hi).find((r) => (r || []).some((v) => v != null)) || []).find((v) => v != null)) || sn; const rows = [];
+      g.slice(hi + 1).forEach((r) => { if (!r || !txt(r[c.name])) return; const stRaw = c.st >= 0 ? r[c.st] : null; const stD = dayOf(stRaw); const stT = txt(stRaw);
+        const o = { no: c.no >= 0 ? r[c.no] : rows.length + 1, name: txt(r[c.name]), qty: num(r[c.qty]) || 0, area: c.area >= 0 ? txt(r[c.area]) : '', source: c.src >= 0 ? txt(r[c.src]) : '', delivery: stD, statusText: stD ? '' : /^_+$/.test(stT) ? '' : stT, transfer: c.dis >= 0 ? dayOf(r[c.dis]) : null, install: c.ins >= 0 ? dayOf(r[c.ins]) : null, remarks: c.rem >= 0 ? txt(r[c.rem]) : '' };
+        o.kind = c.dis >= 0 ? 'transfer' : 'receipt'; rows.push(o); });
+      lists.push({ sheet: sn, title: name, kind: c.dis >= 0 ? 'transfer' : 'receipt', hasArea: c.area >= 0, areaLabel: c.area >= 0 ? H[c.area] : '', rows }); });
+    // checks: the Overview against the sheets
+    const key = (x) => norm(x).replace(/^(new)?equipmentreceived(in)?/, '').slice(0, 20);
+    sources.forEach((s) => { const L = lists.find((l) => norm(l.title) === norm(s.name)) || lists.find((l) => key(l.title) === key(s.name)) || lists.find((l) => norm(s.name).startsWith(norm(l.sheet)) || norm(l.sheet).startsWith(norm(s.name))); if (!L) { issues.push(I('warn', `Overview lists “${s.name}” but no sheet for it was found.`)); return; } s.sheet = L.sheet; L.label = s.name; const n = L.rows.length, u = sum(L.rows, (r) => r.qty);
+      if (n !== s.lines) issues.push(I('warn', `${s.name}: the Overview says ${s.lines} lines but the sheet has ${n}.`)); if (u !== s.units) issues.push(I('warn', `${s.name}: the Overview says ${s.units} units but the sheet adds up to ${u}.`)); });
+    lists.filter((l) => !sources.some((s) => s.sheet === l.sheet)).forEach((l) => issues.push(I('warn', `Sheet “${l.sheet}” is not in the Overview table.`)));
+    if (total) { if (total.lines !== sum(sources, (s) => s.lines)) issues.push(I('warn', `Overview: total lines ${total.lines} but the sources add up to ${sum(sources, (s) => s.lines)}.`)); if (total.units !== sum(sources, (s) => s.units)) issues.push(I('warn', `Overview: total units ${total.units} but the sources add up to ${sum(sources, (s) => s.units)}.`)); }
+    const R = lists.flatMap((l) => l.rows); const noDate = R.filter((r) => r.kind === 'receipt' && !r.delivery && !/received/i.test(r.statusText)); if (noDate.length) issues.push(I('info', `${noDate.length} equipment line(s) have no delivery date or status yet: ${noDate.map((r) => `${r.name}${r.remarks ? ' (' + r.remarks + ')' : ''}`).join('; ')}.`));
+    const late = asOf ? R.filter((r) => r.kind === 'receipt' && r.delivery && r.delivery < asOf) : []; if (late.length) issues.push(I('warn', `${late.length} delivery date(s) are before the status date ${asOf} but not marked received: ${late.map((r) => `${r.name} (${r.delivery})`).join('; ')}.`));
+    const badT = R.filter((r) => r.kind === 'transfer' && r.transfer && r.install && r.install < r.transfer); if (badT.length) issues.push(I('warn', `${badT.length} transfer(s) are installed before they are dismantled: ${badT.map((r) => r.name).join(', ')}.`));
+    if (!asOf) issues.push(I('info', 'No “Status update: <date>” line was found in the Overview.'));
+    return { title, statusLine: stText, asOf, sources, total, work, lists };
   }
 
   /* ---------- Gantt sheets ---------- */
@@ -160,8 +193,9 @@
       if (F.length > 1) { const ls = F.map((f) => { const r = reportedDays(f); return [f.factory, r.length ? r[r.length - 1].d : null]; }); if (new Set(ls.map((x) => x[1])).size > 1) issues.push(I('info', `Production is reported up to different days: ${ls.map((x) => `${x[0]} ${x[1] || 'no data'}`).join(', ')}.`)); }
       data = { projects: P.filter((p) => p.kind === 'project'), npd: P.find((p) => p.kind === 'npd') || null, production: F }; }
     else if (kind === 'machines') { const M = parseMachines(rf.wb, issues); checkMachines(M, issues, template); data = M; }
+    else if (kind === 'equipment') { data = parseEquipment(rf.wb, issues); defEnd = data.asOf; }
     else { const rows = parseDeckTables(rf.slides, kind); checkDeck(kind, rows, rf.slides, issues, template); data = { rows, slides: rf.slides.length }; }
-    const asOf = ov.asOf && ov.asOf.date ? ov.asOf.date : null;
+    const asOf = ov.asOf && ov.asOf.date ? ov.asOf.date : kind === 'equipment' && defEnd ? defEnd : null;
     if (!asOf) issues.push({ level: 'error', msg: `The file has no report date. Enter the date this ${kind === 'report' ? 'factory report' : kind === 'machines' ? 'purchase plan' : kind === 'risks' ? 'risk list' : 'issue list'} is as of${kind === 'report' && defEnd ? ' (the last day with production is suggested)' : batchEnd ? ' (the date used for the other files in this upload is suggested)' : ''}.`, fix: { type: 'asOf', id: 'date', kind: 'date', label: 'Use this date', value: batchEnd || defEnd || today() } });
     existing.forEach((e) => { if (e.hash === rf.hash) issues.push(I('warn', `This exact file was already uploaded (${e.end}).`)); else if (asOf && e.end === asOf) issues.push(I('warn', `A ${KINDS[kind].toLowerCase()} for ${asOf} already exists. Approving replaces it (the old one is kept in history).`)); else if (asOf && e.end > asOf) issues.push(I('warn', `A newer one (${e.end}) already exists.`)); });
     const prev = asOf ? [...existing].sort((a, b) => (a.end < b.end ? 1 : -1)).find((e) => e.end < asOf) : null;
@@ -172,6 +206,7 @@
     const p = prev.data; if (kind === 'risks') { const a = new Map(p.rows.map((r) => [norm(r.risk), r])); const added = d.rows.filter((r) => !a.has(norm(r.risk))), gone = p.rows.filter((r) => !d.rows.find((x) => norm(x.risk) === norm(r.risk))), ch = d.rows.filter((r) => a.has(norm(r.risk)) && (a.get(norm(r.risk)).status !== r.status || a.get(norm(r.risk)).priority !== r.priority)); if (added.length) issues.push(I('info', `${added.length} new risk(s) since ${prev.end}: ${added.map((r) => r.risk).join('; ')}.`)); if (gone.length) issues.push(I('info', `${gone.length} risk(s) no longer listed since ${prev.end}: ${gone.map((r) => r.risk).join('; ')}.`)); if (ch.length) issues.push(I('info', `${ch.length} risk(s) changed status or priority since ${prev.end}.`)); }
     else if (kind === 'food') { const a = new Set(p.rows.map((r) => norm(r.issue + r.desc))); const added = d.rows.filter((r) => !a.has(norm(r.issue + r.desc))); if (added.length) issues.push(I('info', `${added.length} new food-safety issue(s) since ${prev.end}.`)); }
     else if (kind === 'machines') { const a = new Map(p.rows.map((r) => [norm(r.name) + '|' + r.qty, r])); const ch = d.rows.filter((r) => a.has(norm(r.name) + '|' + r.qty) && a.get(norm(r.name) + '|' + r.qty).rfq !== r.rfq); const added = d.rows.filter((r) => !a.has(norm(r.name) + '|' + r.qty)); if (ch.length) issues.push(I('info', `${ch.length} machine line(s) changed RFQ status since ${prev.end}.`)); if (added.length) issues.push(I('info', `${added.length} machine line(s) are new or changed in quantity since ${prev.end}.`)); }
+    else if (kind === 'equipment' && p.lists) { const was = new Map(p.lists.flatMap((l) => l.rows.map((r) => [l.sheet + '|' + norm(r.name) + '|' + r.no, r]))); const now = d.lists.flatMap((l) => l.rows.map((r) => ({ r, o: was.get(l.sheet + '|' + norm(r.name) + '|' + r.no) }))); const rec = now.filter((x) => x.o && /received/i.test(x.r.statusText) && !/received/i.test(x.o.statusText)); const moved = now.filter((x) => x.o && x.r.delivery && x.o.delivery && x.r.delivery !== x.o.delivery); if (rec.length) issues.push(I('info', `Received since ${prev.end}: ${rec.map((x) => x.r.name).join(', ')}.`)); if (moved.length) issues.push(I('info', `Delivery dates changed since ${prev.end}: ${moved.map((x) => `${x.r.name} ${x.o.delivery} → ${x.r.delivery}`).join('; ')}.`)); }
     else if (kind === 'report' && d.projects && p.projects) { const prog = (P) => { const T = P.phases.flatMap((x) => x.tasks); const w = sum(T, (t) => t.days || 1); return w ? sum(T, (t) => (t.pct || 0) * (t.days || 1)) / w : 0; }; d.projects.forEach((P) => { const o = p.projects.find((x) => x.sheet === P.sheet); if (o) { const a = prog(o), b = prog(P); if (b < a - 0.005) issues.push(I('warn', `${P.sheet}: progress went down from ${Math.round(a * 100)}% to ${Math.round(b * 100)}% since ${prev.end}.`)); } }); }
   }
 

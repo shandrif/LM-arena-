@@ -1,5 +1,5 @@
 /* Mug sales by day: the “Sales By Product” export for the mugs (Accounting day / Item group / Item code / Item / Sold with item / Net sales / Number of items).
-   Network totals per day (no store). Used in Sales > Mugs: sales per mug per day, the trend of the last days and the days of cover of the stock in stores. */
+   Network totals per day (no store). Used in Warehouse > Mugs: sales per mug per day and the trend of the last days. */
 (function () {
   const LM = window.LM; const { h, norm } = LM;
   const I = (level, msg) => ({ level, msg });
@@ -44,21 +44,19 @@
     return { days, list, extra, byStore: [...SM.values()], total: sum(list, (x) => x.qty), totalSales: sum(list, (x) => x.sales) };
   }
 
-  function card(rec, V, onDelete) {
-    const c = compute(rec); const stock = new Map(); if (V) V.mugs.forEach((m) => stock.set(m.name, V.stores.reduce((t, s) => t + (s.mug[m.name] || 0), 0)));
+  function card(rec, _unused, onDelete) {
+    const c = compute(rec);
     const dl = (d) => `${+d.slice(8, 10)} ${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][+d.slice(5, 7) - 1]}`;
-    const cover = (st, a) => (st != null && a > 0 ? st / a : null); const pill = (v) => (v == null ? '–' : h('span', { class: 'pill ' + (v < 7 ? 'closed' : v < 14 ? '' : 'new'), style: v >= 7 && v < 14 ? 'background:var(--warn-bg);color:var(--warn)' : '' }, n1(v) + ' d'));
     const dayTot = c.days.map((d) => sum(c.list, (x) => x.day[d] || 0));
-    const head = h('thead', {}, h('tr', {}, h('th', { class: 'l' }, 'Mug'), ...c.days.map((d) => h('th', {}, dl(d))), h('th', {}, 'Week'), h('th', { title: 'average per day over the last 3 days' }, 'Last 3 days / day'), h('th', { title: 'last 3 days average vs the week average' }, 'Trend'), ...(V ? [h('th', {}, 'Stock in stores'), h('th', { title: 'stock in stores ÷ last-3-day average' }, 'Cover (last 3 days)'), h('th', { title: 'stock in stores ÷ week average' }, 'Cover (week avg)')] : [])));
-    const body = h('tbody', {}, ...c.list.map((x) => { const st = stock.has(x.name) ? stock.get(x.name) : null; return h('tr', {}, h('td', { class: 'l' }, x.name), ...c.days.map((d) => h('td', {}, x.day[d] ? n0(x.day[d]) : h('span', { class: 'sub' }, '0'))), h('td', {}, h('b', {}, n0(x.qty))), h('td', {}, n0(x.a3)), h('td', {}, x.trend == null ? '–' : h('span', { class: x.trend > 15 ? 'up' : x.trend < -15 ? 'down' : 'flat' }, (x.trend > 0 ? '+' : '') + x.trend.toFixed(0) + '%')), ...(V ? [h('td', {}, st == null ? '–' : n0(st)), h('td', {}, pill(cover(st, x.a3))), h('td', {}, pill(cover(st, x.aw)))] : [])); }), h('tr', { style: 'font-weight:700;border-top:2px solid var(--line)' }, h('td', { class: 'l' }, 'All mugs'), ...dayTot.map((v) => h('td', {}, n0(v))), h('td', {}, n0(c.total)), h('td', {}, n0(sum(c.list, (x) => x.a3))), h('td', {}), ...(V ? [h('td', {}, n0([...stock.values()].reduce((a, b) => a + b, 0))), h('td', {}), h('td', {})] : [])));
+    const head = h('thead', {}, h('tr', {}, h('th', { class: 'l' }, 'Mug'), ...c.days.map((d) => h('th', {}, dl(d))), h('th', {}, 'Week'), h('th', { title: 'average per day over the last 3 days' }, 'Last 3 days / day'), h('th', { title: 'last 3 days average vs the week average' }, 'Trend')));
+    const body = h('tbody', {}, ...c.list.map((x) => h('tr', {}, h('td', { class: 'l' }, x.name), ...c.days.map((d) => h('td', {}, x.day[d] ? n0(x.day[d]) : h('span', { class: 'sub' }, '0'))), h('td', {}, h('b', {}, n0(x.qty))), h('td', {}, n0(x.a3)), h('td', {}, x.trend == null ? '–' : h('span', { class: x.trend > 15 ? 'up' : x.trend < -15 ? 'down' : 'flat' }, (x.trend > 0 ? '+' : '') + x.trend.toFixed(0) + '%')))), h('tr', { style: 'font-weight:700;border-top:2px solid var(--line)' }, h('td', { class: 'l' }, 'All mugs'), ...dayTot.map((v) => h('td', {}, n0(v))), h('td', {}, n0(c.total)), h('td', {}, n0(sum(c.list, (x) => x.a3))), h('td', {})));
     const box = h('div', { class: 'chart', style: 'height:300px' }); const top = c.list.slice(0, 6);
     setTimeout(() => LM.chart(box, { type: 'line', data: { labels: c.days.map(dl), datasets: top.map((x, i) => ({ label: x.name, data: c.days.map((d) => x.day[d] || 0), borderColor: ['#7a4a2b', '#2c7a7b', '#c2851f', '#5b6fb5', '#a8456b', '#6b8e3d'][i], backgroundColor: ['#7a4a2b', '#2c7a7b', '#c2851f', '#5b6fb5', '#a8456b', '#6b8e3d'][i], tension: 0 })) }, options: { plugins: { legend: { position: 'bottom' } } } }));
     const spikes = c.list.filter((x) => x.trend != null && x.trend < -40 && x.qty > 1000);
     return h('div', { class: 'card', style: 'margin-bottom:12px' }, h('div', { class: 'tools' }, h('h3', { style: 'margin:0' }, 'Mugs sold by day (all branches)'), h('div', { class: 'spacer' }), onDelete ? h('button', { class: 'btn small danger', onclick: onDelete }, 'Delete this report') : null),
       h('div', { class: 'sub', style: 'margin:6px 0' }, `${rec.fileName} · ${rec.start} → ${rec.end} · ${n0(c.total)} mugs, SAR ${n0(c.totalSales)}${c.extra.free.qty || c.extra.refill.qty ? ` · not counted: ${n0(c.extra.free.qty)} free “Repeated” mugs, ${n0(c.extra.refill.qty)} refill drinks` : ''}${c.extra.print.qty ? ` · printed-mug add-on: ${n0(c.extra.print.qty)} prints (SAR ${n0(c.extra.print.sales)})` : ''}`),
-      spikes.length ? h('div', { class: 'banner', style: 'background:var(--warn-bg);color:var(--warn);margin:6px 0' }, `Sales were much higher at the start of the week than now: ${spikes.map((x) => `${x.name} (${n0(x.day[c.days[0]] || 0)} on ${dl(c.days[0])} → ${n0(x.day[c.days[c.days.length - 1]] || 0)} on ${dl(c.days[c.days.length - 1])})`).join('; ')}. The week average overstates their current rate, so “Cover (last 3 days)” is the better guide.`) : null,
-      box, h('div', { class: 'tscroll', style: 'overflow:auto;margin-top:10px' }, h('table', { class: 't' }, head, body)),
-      V ? h('div', { class: 'sub', style: 'margin-top:6px' }, 'Cover = stock in the stores (SOH tracker) ÷ pieces sold per day. Under 7 days red, under 14 amber. Warehouse stock is not included.') : h('div', { class: 'sub', style: 'margin-top:6px' }, 'Upload the SOH tracker to see the stock in stores and the days of cover.'));
+      spikes.length ? h('div', { class: 'banner', style: 'background:var(--warn-bg);color:var(--warn);margin:6px 0' }, `Sales were much higher at the start of the week than now: ${spikes.map((x) => `${x.name} (${n0(x.day[c.days[0]] || 0)} on ${dl(c.days[0])} → ${n0(x.day[c.days[c.days.length - 1]] || 0)} on ${dl(c.days[c.days.length - 1])})`).join('; ')}. The week average overstates their current rate, so the last-3-days figure is the better guide.`) : null,
+      box, h('div', { class: 'tscroll', style: 'overflow:auto;margin-top:10px' }, h('table', { class: 't' }, head, body)));
   }
   LM.mugdaily = { detect, parse, compute, card };
 })();

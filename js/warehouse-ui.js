@@ -18,11 +18,12 @@
     id: 'warehouse', label: 'Warehouse',
     async mount(panel) {
       let sets = [], cur = null, sub = 'Scorecard', mugSec = 'All', mugQ = '', invQ = '';
-      let storeStock = null, mugLinks = {};
-      const reload = async () => { const all = await LM.db.all('datasets'); storeStock = all.find((d) => d.dept === 'sales' && d.type === 'mugs-stock') || null; mugLinks = ((await LM.db.get('templates', 'warehouse')) || {}).mugLinks || {}; try { LM.mugstock.setSkip((((await LM.db.get('templates', 'sales')) || {}).mugSkip) || []); } catch (e) { /* no skip list */ } sets = all.filter((d) => d.dept === 'warehouse').sort((a, b) => (a.end < b.end ? 1 : -1)); if (!sets.find((s) => s.id === cur)) cur = sets[0] ? sets[0].id : null; draw(); };
+      const mugsT = LM.mugsTab.create({ draw: () => draw() }); // mugs sold (its own upload), shown under the warehouse mug stock
+      const reload = async () => { await mugsT.load(); const all = await LM.db.all('datasets'); sets = all.filter((d) => d.dept === 'warehouse').sort((a, b) => (a.end < b.end ? 1 : -1)); if (!sets.find((s) => s.id === cur)) cur = sets[0] ? sets[0].id : null; draw(); };
 
       async function upload(file) {
         let rf; try { rf = await LM.readFile(file); } catch (e) { return LM.say(e.message); }
+        if (LM.mugdaily && LM.mugdaily.detect(rf.wb)) { sub = 'Mugs'; return mugsT.upload(file); } // the mugs sold file goes to Warehouse > Mugs
         const tpl = { dept: 'warehouse', ...((await LM.db.get('templates', 'warehouse')) || {}) }; const ov = {}; const run = () => WM.analyze(rf.wb, rf.name, ov, tpl, sets, rf.hash); let res = run();
         const info = () => { const d = res.ds && res.ds.data; return {
           title: `Review before processing: ${rf.name}`, issues: res.issues,
@@ -43,7 +44,7 @@
         panel.replaceChildren(h('div', { class: 'head' }, h('h2', {}, 'Warehouse'), sel, h('div', { class: 'spacer' }), LM.filePicker(upload, 'Upload Warehouse report')), body);
         LM.dropZone(panel, upload);
         const ds = sets.find((s) => s.id === cur);
-        if (!ds) return body.replaceChildren(h('div', { class: 'empty' }, h('h3', {}, 'No warehouse report uploaded yet'), h('p', { class: 'sub' }, 'Drop the Weekly Warehouse Report workbook (.xlsx). Every sheet (KPIs, stock value, dead stock, mugs, capacity, shipments, B2B, inventory …) is recognised automatically.')));
+        if (!ds) return body.replaceChildren(h('div', { class: 'empty' }, h('h3', {}, 'No warehouse report uploaded yet'), h('p', { class: 'sub' }, 'Drop the Weekly Warehouse Report workbook (.xlsx). Every sheet (KPIs, stock value, dead stock, mugs, capacity, shipments, B2B, inventory …) is recognised automatically.')), h('h3', { style: 'margin:18px 0 8px' }, 'Mugs sold'), mugsT.view());
         const tabs = ['Scorecard', 'Stock & cost', 'Dead stock', 'Mugs', 'Capacity & flow', 'Shipments', 'B2B', 'Inventory', 'Uploads'];
         body.replaceChildren(h('div', { class: 'sub', style: 'margin-bottom:8px' }, `Report ${ds.end} · ${ds.fileName} · uploaded ${ds.uploadedAt.slice(0, 16).replace('T', ' ')}`), h('div', { class: 'subtabs' }, tabs.map((t) => h('button', { class: t === sub ? 'on' : '', onclick: () => { sub = t; draw(); } }, t))),
           { Overview: overview, Scorecard: scorecard, 'Stock & cost': stockCost, 'Dead stock': dead, Mugs: mugs, 'Capacity & flow': capFlow, Shipments: shipments, B2B: b2b, Inventory: inventory, Uploads: uploads }[sub](ds));
@@ -121,9 +122,8 @@
       }
 
       /* ---------- Mugs ---------- */
-      async function linkMug(mug, itemName) { const t = { dept: 'warehouse', ...((await LM.db.get('templates', 'warehouse')) || {}) }; t.mugLinks = { ...(t.mugLinks || {}), [mug]: itemName }; await LM.db.put('templates', t); mugLinks = t.mugLinks; draw(); }
       function mugs(ds) {
-        const m = ds.data.mugs; if (!m) return missing('The Mug SOH report'); const W = m.warehouses; const secs = ['All', ...new Set(m.items.map((i) => i.type))];
+        const m = ds.data.mugs; if (!m) return h('div', {}, missing('The Mug SOH report'), h('h3', { style: 'margin:18px 0 8px' }, 'Mugs sold'), mugsT.view()); const W = m.warehouses; const secs = ['All', ...new Set(m.items.map((i) => i.type))];
         const tot = (sec) => m.items.filter((i) => sec === 'All' || i.type === sec).reduce((s, i) => s + (i.total || 0), 0);
         const perW = W.map((w, k) => m.items.reduce((s, i) => s + (i.qty[k] || 0), 0)); const grand = tot('All');
         const zero = m.items.filter((i) => !i.total); const rowsAll = m.items.map((i) => { const o = { name: i.name, type: i.type, total: i.total }; W.forEach((w, k) => (o['w' + k] = i.qty[k])); return o; });
@@ -131,13 +131,14 @@
         const search = h('input', { type: 'search', placeholder: 'Search mug…' }); const secSel = h('select', { class: 'sel' }, secs.map((x) => h('option', { selected: x === mugSec }, x))); const tbl = LM.table(cols, rowsAll, { sort: 'total' });
         const ap = () => { mugSec = secSel.value; tbl.redraw(rowsAll.filter((r) => (mugSec === 'All' || r.type === mugSec) && r.name.toLowerCase().includes(search.value.toLowerCase()))); }; search.oninput = ap; secSel.onchange = ap;
         const plan = ds.data.mugPlan; const planRows = plan ? plan.rows.map((x) => ({ ...x, gap: x.actual != null && x.soh != null ? x.actual - x.soh : null })) : [];
-        const el = h('div', {}, LM.mugCompare ? LM.mugCompare.card(storeStock, m, mugLinks, linkMug) : null, h('div', { class: 'sub', style: 'margin-bottom:8px' }, `Mug stock on hand${m.date ? ' as of ' + m.date : ''}.`),
+        const el = h('div', {}, h('div', { class: 'sub', style: 'margin-bottom:8px' }, `Mug stock on hand${m.date ? ' as of ' + m.date : ''}.`),
           h('div', { class: 'grid kpis' }, kpi('Total mugs', num(grand), `${m.items.length} mug types`), secs.filter((x) => x !== 'All').map((s) => kpi(s, num(tot(s)), `${m.items.filter((i) => i.type === s).length} types`)), kpi('Out of stock', zero.length, zero.slice(0, 3).map((i) => i.name.trim()).join(', ') + (zero.length > 3 ? '…' : ''))),
           h('div', { class: 'grid half', style: 'margin-bottom:12px' }, chartCard('Mugs by warehouse', 'c1'), chartCard('Top 12 mugs by stock', 'c2')),
           h('div', { class: 'tools' }, search, secSel, h('button', { class: 'btn small', onclick: () => LM.csv(cols, rowsAll, `mugs-${ds.end}.csv`) }, 'Export CSV')), tbl,
           m.move.length ? card('Best-selling mug lines: received vs out vs on hand', LM.table([{ k: 'name', label: 'Mug', l: 1 }, { k: 'received', label: 'Total received', fmt: num }, { k: 'outBranches', label: 'Out to branches', fmt: num }, { k: 'outSalasa', label: 'Out to Salasa', fmt: num }, { k: 'soh', label: 'SOH', fmt: num }], m.move, { sort: null })) : null,
           planRows.length ? h('div', { class: 'card', style: 'margin-top:12px' }, h('h3', {}, 'Dispatch plan vs actual stock'), h('div', { class: 'sub' }, `Expected SOH = before dispatch − dispatched (assumptions: ${plan.assumptions.map((a) => `${a.name} ${p0(a.value)}`).join(', ')}). A negative gap means less stock than the plan expected.`),
             LM.table([{ k: 'name', label: 'Mug', l: 1 }, { k: 'before', label: 'Before dispatch', fmt: num }, { k: 'totalDispatched', label: 'Dispatched', fmt: num }, { k: 'soh', label: 'Expected SOH', fmt: num }, { k: 'actual', label: 'Actual SOH', fmt: num }, { k: 'gap', label: 'Gap', fmt: (v) => (v == null ? '–' : h('span', { class: v < 0 ? 'down' : 'up' }, (v > 0 ? '+' : '') + num(v))) }], planRows, { sort: null })) : null);
+        el.append(h('h2', { style: 'margin:22px 0 10px' }, 'Mugs sold'), mugsT.view());
         setTimeout(() => { bar(el.querySelector('#c1'), W, perW); const t = [...m.items].sort((a, b) => b.total - a.total).slice(0, 12); bar(el.querySelector('#c2'), t.map((i) => i.name.trim().slice(0, 28)), t.map((i) => i.total), { h: true }); }); return el;
       }
 
