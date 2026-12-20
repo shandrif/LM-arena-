@@ -316,6 +316,7 @@
         XLSX.writeFile(wb, String(s.fileName || `sales-${s.start}`).replace(/\.(xlsx|xlsm|xls)$/i, '') + '.xlsx');
       }
 
+      hm = (await LM.db.all('datasets')).filter((d) => d.dept === 'sales' && d.type === 'hmplus').sort((a, b) => (a.end < b.end ? 1 : -1))[0] || null; // the week's 1/2M+ file, also on the first draw
       await loadHc(); // also on the first draw, so the headcount is there after a refresh
       draw();
     },
