@@ -267,6 +267,20 @@
     return { k, branches, days, lyDays, dow, stores, net, WEEK, groups: groups.arr, items: itemsR.arr, itemsTotal: itemsR.total };
   }
 
+  /* Sale Performance deck (.pptx), "Half+ Subscription" slide: a chart of Half+ cups per day ("1 Dec" …) and the Half+-only orders
+     taken out of the transactions. The deck's sales and transactions already leave Half+ out, so the xlsx of the same period does too. */
+  function readHmDeck(slides) {
+    const txt = (s) => s.items.filter((i) => i.kind === 'text').map((i) => i.text).join('\n');
+    const s = slides.find((x) => x.items.some((i) => i.kind === 'chart' && i.series.some((v) => /half\s*\+|1\/2\s*m/i.test(v.name))));
+    if (!s) return null;
+    const ch = s.items.find((i) => i.kind === 'chart' && i.series.some((v) => /half\s*\+|1\/2\s*m/i.test(v.name))); const ser = ch.series.find((v) => /half\s*\+|1\/2\s*m/i.test(v.name));
+    const t = txt(s); const yr = +((t.match(/\b(20\d\d)\b/) || slides.map(txt).join(' ').match(/\b(20\d\d)\b/) || [])[1]); if (!yr) return null;
+    const M = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+    const days = ch.cats.map((c, i) => { const m = String(c).match(/(\d{1,2})\s*([a-z]{3})/i); return m && M[m[2].toLowerCase()] ? { day: `${yr}-${String(M[m[2].toLowerCase()]).padStart(2, '0')}-${m[1].padStart(2, '0')}`, cups: +ser.values[i] || 0 } : null; }).filter(Boolean);
+    if (!days.length) return null;
+    const o = t.match(/([\d,]+)\s*half\s*\+?\s*-?\s*only orders(?:\s*\(([\d.]+)\s*%\))?/i);
+    return { start: days[0].day, end: days[days.length - 1].day, days, orders: o ? +o[1].replace(/,/g, '') : null, ordersShare: o && o[2] ? +o[2] / 100 : null };
+  }
   const isHmPlus = (name) => /1\/2\s*m\s*plus|half\s*million\s*(plus|\+)|اشتراك بلس/i.test(name);
 
   /* ---------- mugs: every item whose name says "Mug", grouped into families ----------
@@ -300,5 +314,5 @@
     return { total, qty, avg: qty ? total / qty : null, share: allSales ? total / allSales : null, items, families, stores, storesSelling: stores.filter((x) => x.sales > 0).length };
   }
 
-  LM.sales = { isHmPlus, WEEK: ['Sat', 'Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri'], spec, defaultTemplate, build, checks, compute, mugs, readSummaryTiles, branchKey, addYears, DOW };
+  LM.sales = { isHmPlus, readHmDeck, WEEK: ['Sat', 'Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri'], spec, defaultTemplate, build, checks, compute, mugs, readSummaryTiles, branchKey, addYears, DOW };
 })(typeof window !== 'undefined' ? window : globalThis);
