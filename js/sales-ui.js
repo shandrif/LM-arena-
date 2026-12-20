@@ -288,8 +288,8 @@
       function uploads() {
         return h('div', { class: 'card' }, h('h3', {}, 'Uploaded sales reports'), h('table', { class: 't' }, h('thead', {}, h('tr', {}, ['Period', 'File', 'Uploaded', 'Rows', ''].map((t) => h('th', { class: 'l' }, t)))),
           h('tbody', {}, sets.map((s) => h('tr', {}, h('td', { class: 'l' }, `${s.start} → ${s.end}`), h('td', { class: 'l' }, s.fileName), h('td', { class: 'l' }, s.uploadedAt.slice(0, 16).replace('T', ' ')), h('td', { class: 'l' }, `${s.ty.length} / ${s.ly.length} / ${s.items.length}`),
-            h('td', {}, h('button', { class: 'btn small', title: 'An .xlsx with the rows read from this file: Data TY, Data LY and Data Items', onclick: () => download(s) }, 'Download'), ' ', h('button', { class: 'btn small danger', onclick: async () => { if (await LM.ask(`Delete the report for ${s.start} → ${s.end}?`)) { await LM.db.del('datasets', s.id); reload(); } } }, 'Delete')))))),
-          h('div', { class: 'sub', style: 'margin-top:6px' }, 'The original file is not kept. Download rebuilds it from the rows that were read on upload (Data TY, Data LY, Data Items), so it can be opened or uploaded again; other sheets and formatting of the original are not included.'));
+            h('td', {}, LM.dlButton(s, () => download(s)), ' ', h('button', { class: 'btn small danger', onclick: async () => { if (await LM.ask(`Delete the report for ${s.start} → ${s.end}?`)) { await LM.db.del('datasets', s.id); reload(); } } }, 'Delete')))))),
+          h('div', { class: 'sub', style: 'margin-top:6px' }, 'Download gives the original file for uploads from 20 Dec 2026 on. Older reports were not kept as files: for those, Download rebuilds an .xlsx from the rows read on upload (Data TY, Data LY, Data Items), without the other sheets or formatting.'));
       }
       /* rebuild an .xlsx from a saved report, in the layout the reader expects */
       function download(s) {

@@ -77,8 +77,14 @@
       else if (sameName) dup = { exact: false, dept: sameName.dept, name: sameName.fileName, at: sameName.uploadedAt };
     } catch (e) { /* storage unavailable: skip */ }
     LM._dup = dup;
+    LM._files = LM._files || new Map(); LM._files.set(hash, { name: file.name, type: file.type, buf }); if (LM._files.size > 8) LM._files.delete(LM._files.keys().next().value); // the original, kept until its report is saved (cloud-db.js)
     return { hash, name: file.name, size: file.size, dup };
   };
+  /* Download button for an uploaded report: the original file when the site kept it (uploads from 20 Dec 2026 on); otherwise `fallback` if given */
+  LM.dlButton = (rec, fallback) => h('button', { class: 'btn small', title: 'Download the uploaded file', onclick: async (e) => { const b = e.currentTarget; b.disabled = true;
+    try { const blob = LM.cloud && LM.cloud.file && rec.hash ? await LM.cloud.file(rec.hash) : null;
+      if (blob) await LM.saveFile(rec.fileName || 'upload', blob, blob.type); else if (fallback) fallback(); else LM.say('The original of this file was not kept: it was uploaded before 20 Dec 2026, when the site started keeping uploaded files. Files uploaded from now on can be downloaded here.'); }
+    catch (err) { LM.say('The file could not be downloaded: ' + err.message); } finally { b.disabled = false; } } }, 'Download');
   LM.readBinary = async (file) => { const buf = await file.arrayBuffer(); return { buf, ...(await LM._fileInfo(file, buf)) }; };
   LM.readFile = async (file) => {
     const buf = await file.arrayBuffer();
