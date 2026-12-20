@@ -76,7 +76,7 @@ async function whoAmI(req, env) {
 const COLS = 'id, store, key, dept, type, week, start, end, file_name, uploaded_at, size, data, updated_at';
 // the same selection as load(), without the data: the browser then asks for the records it does not have yet, in small batches (/recs),
 // so no single request has to carry megabytes through the Worker (the free plan allows 10 ms of CPU per request)
-const META = 'id, store, key, week, updated_at, size';
+const META = 'id, store, key, dept, type, week, updated_at, size';
 async function loadIndex(env, week) {
   if (week === 'all') return (await env.DB.prepare(`SELECT ${META} FROM records WHERE store != 'files'`).all()).results;
   const from = new Date(Date.parse(week + 'T00:00:00Z') - WINDOW_WEEKS * 7 * 86400000).toISOString().slice(0, 10);
