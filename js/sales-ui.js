@@ -9,18 +9,16 @@
       const isAgg = (d) => d.type === 'aggregator';
       let sets = (await LM.db.all('datasets')).filter((d) => d.dept === 'sales' && !d.type && Array.isArray(d.ty)).sort((a, b) => (a.start < b.start ? 1 : -1));
       let aggs = (await LM.db.all('datasets')).filter((d) => d.dept === 'sales' && isAgg(d)).sort((a, b) => (a.end < b.end ? 1 : -1)); let curAgg = aggs[0] ? aggs[0].id : null;
-      let decks = (await LM.db.all('datasets')).filter((d) => d.dept === 'sales' && d.type === 'hmdeck'); // Half+ figures from the Sale Performance deck
       let cur = sets[0] ? sets[0].id : null; let sub = sets[0] || !aggs[0] ? 'Days' : 'Sales by aggregators';
       const template = async () => ({ ...S.defaultTemplate(), ...((await LM.db.get('templates', 'sales')) || {}) });
       let hc = null; // headcount per store of the open week (optional)
       let allSales = []; // sales reports of every loaded week (a week only lists its own), for the Mugs “since previous upload” tile
       const wkOf = (d) => d.week || d.end || '';
       const loadHc = async () => { allSales = (await (LM.dbRaw || LM.db).all('datasets')).filter((d) => d && d.dept === 'sales'); hc = (await LM.db.all('datasets')).filter((d) => d.dept === 'headcount').sort((a, b) => (a.end < b.end ? 1 : a.end > b.end ? -1 : (a.uploadedAt < b.uploadedAt ? 1 : -1)))[0] || null; };
-      const reload = async () => { const allS = (await LM.db.all('datasets')).filter((d) => d.dept === 'sales'); sets = allS.filter((d) => !d.type && Array.isArray(d.ty)).sort((a, b) => (a.start < b.start ? 1 : -1)); decks = allS.filter((d) => d.type === 'hmdeck'); aggs = allS.filter(isAgg).sort((a, b) => (a.end < b.end ? 1 : -1)); if (!aggs.find((x) => x.id === curAgg)) curAgg = aggs[0] ? aggs[0].id : null; await loadHc(); if (!sets.find((s) => s.id === cur)) cur = sets[0] ? sets[0].id : null; draw(); };
+      const reload = async () => { const allS = (await LM.db.all('datasets')).filter((d) => d.dept === 'sales'); sets = allS.filter((d) => !d.type && Array.isArray(d.ty)).sort((a, b) => (a.start < b.start ? 1 : -1)); aggs = allS.filter(isAgg).sort((a, b) => (a.end < b.end ? 1 : -1)); if (!aggs.find((x) => x.id === curAgg)) curAgg = aggs[0] ? aggs[0].id : null; await loadHc(); if (!sets.find((s) => s.id === cur)) cur = sets[0] ? sets[0].id : null; draw(); };
 
       /* ---------- upload ---------- */
       async function upload(file) {
-        if (/\.pptx$/i.test(file.name)) return uploadDeck(file);
         let rf;
         try { rf = await LM.readFile(file); } catch (e) { return LM.say(e.message); }
         if (LM.aggregator.detect(rf.wb)) return uploadAgg(rf);
@@ -66,18 +64,6 @@
         const dlg = LM.review(info());
       }
 
-      /* ---------- Sale Performance deck (.pptx): Half+ cups per day and Half+-only orders ---------- */
-      async function uploadDeck(file) {
-        let rf, d; try { rf = await LM.readBinary(file); d = S.readHmDeck(await LM.pptx.read(rf.buf)); } catch (e) { return LM.say(`“${file.name}” could not be read as a PowerPoint (.pptx) file (${e.message}).`); }
-        if (!d) return LM.say(`“${rf.name}” has no Half+ Subscription slide (a chart of “Half+ cups” per day). Upload the Sale Performance Report deck.`);
-        const same = decks.find((x) => x.start === d.start && x.end === d.end); const rep = sets.find((x) => x.start === d.start && x.end === d.end);
-        const issues = []; if (!rep) issues.push({ level: 'warn', msg: `There is no sales report for ${d.start} → ${d.end} yet. The Half+ figures are kept and shown once that report is uploaded.` }); if (d.orders == null) issues.push({ level: 'warn', msg: 'The “Half+-only orders” figure was not found, so APC with HM+ cannot be worked out.' });
-        LM.review({ title: `Review before processing: ${rf.name}`, facts: [['Report', 'Sale Performance deck: Half+ Subscription'], ['Period', `${d.start} → ${d.end}`], ['Half+ cups', num(d.days.reduce((t, x) => t + x.cups, 0))], ['Half+-only orders', d.orders == null ? '–' : num(d.orders)]], issues,
-          approveLabel: same ? 'Approve & replace existing period' : 'Approve & process', onCancel: () => {},
-          onApprove: async () => { if (same) await LM.db.del('datasets', same.id); await LM.db.put('datasets', { id: LM.uid(), dept: 'sales', type: 'hmdeck', fileName: rf.name, hash: rf.hash, uploadedAt: new Date().toISOString(), ...d }); if (rep) cur = rep.id; sub = '1/2M+'; await reload(); LM.toast(`Half+ ${d.start} → ${d.end} processed`); } });
-      }
-      const deckOf = (ds) => decks.find((x) => x.start === ds.start && x.end === ds.end);
-
       /* ---------- aggregator report (Sales by aggregators) ---------- */
       function uploadAgg(rf) {
         const res = LM.aggregator.parse(rf.wb, rf.name, aggs, rf.hash); const ds = res.ds;
@@ -99,7 +85,7 @@
       const body = h('div');
       function draw() {
         LM.killCharts();
-        const picker = LM.filePicker(upload, 'Upload Sales report', false, '.xlsx,.xls,.xlsm,.csv,.ods,.pptx');
+        const picker = LM.filePicker(upload, 'Upload Sales report');
         const periodSel = sets.length ? h('select', { class: 'sel', onchange: (e) => { cur = e.target.value; draw(); } }, sets.map((s) => h('option', { value: s.id, selected: s.id === cur }, `${s.start} → ${s.end}`))) : null;
         panel.replaceChildren(
           h('div', { class: 'head' }, h('h2', {}, 'Sales'), periodSel, h('div', { class: 'spacer' }), picker), body);
@@ -110,7 +96,7 @@
           h('p', { class: 'sub' }, 'Drop the Sales Performance Report (.xlsx) here, or use the Upload button.'),
           h('p', { class: 'sub' }, 'Expected sheets: Data TY (Day, Store, Net sales, Bills), Data LY (same, last year), Data Items (Store, Order type, Item group, Item, Qty, Net sales).')));
         const c = S.compute(ds);
-        const tabs = ['Days', 'Branches', 'Item groups', 'Items', '1/2M+', 'Heat map', 'Sales by aggregators', 'Uploads']; if (!tabs.includes(sub) && sub !== 'Overview') sub = 'Days'; // e.g. 'Sales report' left over from the empty screen
+        const tabs = ['Days', 'Branches', 'Item groups', 'Items', '1/2M+', 'Heat map', 'Sales by aggregators', 'Uploads'];
         const st = h('div', { class: 'subtabs' }, tabs.map((t) => h('button', { class: t === sub ? 'on' : '', onclick: () => { sub = t; draw(); } }, t)));
         const v = { Overview: overview, Days: days, Branches: branches, 'Item groups': groups, Items: items, '1/2M+': hmPlus, 'Heat map': heat, 'Sales by aggregators': aggView, Uploads: uploads }[sub](ds, c);
         body.replaceChildren(h('div', { class: 'sub', style: 'margin-bottom:8px' }, `Report ${ds.start} → ${ds.end} · ${ds.fileName} · uploaded ${ds.uploadedAt.slice(0, 16).replace('T', ' ')}`), st, v);
@@ -203,8 +189,6 @@
         const k = c.k; const sd = { ty: { n: 0, sales: 0 }, ly: { n: 0, sales: 0 } }; c.stores.forEach((x) => { ['ty', 'ly'].forEach((y) => { sd[y].n += x[y].n; sd[y].sales += x[y].sales; }); }); const nd = k.matchedDays || 1; const partial = k.matchedDays < k.totalDays;
         const rows = [['Net sales (SAR)', k.sales, k.lySales, num], ['Transactions', k.bills, k.lyBills, num], ['Average check (SAR)', k.avg, k.lyAvg, num2], ['Branches trading', k.branches, k.lyBranches, num], ['Average sales per branch (SAR)', k.branches ? k.sales / k.branches : null, k.lyBranches ? k.lySales / k.lyBranches : null, num], ['Average daily sales (SAR)', c.days.length ? k.sales / c.days.length : null, c.lyDays.length ? k.lySales / c.lyDays.length : null, num], ['Average daily sales per store (SAR)', sd.ty.n ? sd.ty.sales / sd.ty.n : null, sd.ly.n ? sd.ly.sales / sd.ly.n : null, num], ['Average daily transactions', c.days.length ? k.bills / c.days.length : null, c.lyDays.length ? k.lyBills / c.lyDays.length : null, num]];
         if (k.exHm) { rows[2][0] = 'APC with HM+ (SAR)'; rows.splice(3, 0, ['APC without HM+ (SAR)', k.exHm.avg, null, num2]); }
-        const dk = !k.exHm && cur && deckOf(sets.find((x) => x.id === cur) || {}); const dkOn = dk && dk.orders > 0; // the deck's period report already leaves Half+ out
-        if (dkOn) { rows[2][0] = 'APC without HM+ (SAR)'; rows.splice(2, 0, ['APC with HM+ (SAR)', k.bills + dk.orders ? k.sales / (k.bills + dk.orders) : null, null, num2]); }
         // network staff figures: the stores that have a headcount, their average daily sales (and transactions) added up ÷ their staff added up
         const staff = hc ? Object.fromEntries(hc.data.rows.map((r) => [r.key, r.total])) : null; const ws = staff ? c.stores.filter((x) => staff[x.key] > 0 && x.ty.avg != null) : []; const staffN = ws.reduce((t, x) => t + staff[x.key], 0);
         if (staffN) rows.push(['Average daily sales per staff, network (SAR)', ws.reduce((t, x) => t + x.ty.avg, 0) / staffN, null, num], ['Average daily transactions per staff, network', ws.reduce((t, x) => t + (x.ty.billsAvg || 0), 0) / staffN, null, num2]);
@@ -213,7 +197,6 @@
             h('tbody', {}, rows.map(([l, a, b, f]) => h('tr', {}, h('td', { class: 'l' }, l), h('td', {}, a == null ? '–' : f(a)), h('td', {}, b == null ? '–' : f(b)), h('td', {}, diff(a, b, f)), h('td', {}, a != null && b ? delta(a / b - 1) : '–'))))),
           sd.ty.n ? h('div', { class: 'sub', style: 'margin-top:6px' }, `Average daily sales per store = net sales of all stores ÷ store-days with sales (a store counts once for each day it sold; days without sales are left out). This year: SAR ${num(sd.ty.sales)} ÷ ${num(sd.ty.n)} store-days = SAR ${num(sd.ty.sales / sd.ty.n)}${sd.ly.n ? `. Last year (same dates): SAR ${num(sd.ly.sales)} ÷ ${num(sd.ly.n)} = SAR ${num(sd.ly.sales / sd.ly.n)}` : ''}.`) : null,
           k.exHm ? h('div', { class: 'sub', style: 'margin-top:6px' }, `APC without HM+ = (net sales − HM+ sales) ÷ (transactions − HM+ items sold), the HM+ items being the “1/2M plus” subscription drinks in Data Items, each counted as one transaction. This year: SAR ${num(k.exHm.sales)} ÷ ${num(k.exHm.bills)} (${num(k.exHm.hmBills)} HM+ drinks, SAR ${num(k.exHm.hmSales)} left out). Last year has no item data.`) : null,
-          dkOn ? h('div', { class: 'sub', style: 'margin-top:6px' }, `This report already leaves Half+ out (Sale Performance deck: Half+ cups, one order per cup, are excluded from sales and transactions). APC without HM+ = the report’s average check. APC with HM+ = net sales ÷ (transactions + ${num(dk.orders)} Half+-only orders) = SAR ${num(k.sales)} ÷ ${num(k.bills + dk.orders)}; Half+ cups are prepaid, so they add no sales. Last year has no Half+ figures.`) : null,
           staffN ? h('div', { class: 'sub', style: 'margin-top:6px' }, `Per staff, network = the ${ws.length} stores with a headcount: their average daily sales (or transactions) added up ÷ their ${num(staffN)} staff (all roles, headcount ${hc.data.period || hc.end}). Not shown for last year: there is no last-year headcount.`) : null,
           partial ? h('div', { class: 'sub', style: 'margin-top:6px' }, `Last-year data matches only ${k.matchedDays} of ${k.totalDays} days; on those matched days sales are ${k.mLySales ? delta(k.mSales / k.mLySales - 1) : '–'} and transactions ${k.mLyBills ? delta(k.mBills / k.mLyBills - 1) : '–'}.`) : null);
       }
@@ -276,23 +259,13 @@
       /* Half Million+ subscription items only, per branch and item. Data Items has no day, so the date is the report period. */
       function hmPlus(ds) {
         const M = {}; (ds.items || []).filter((r) => S.isHmPlus(r.item)).forEach((r) => { const x = (M[r.store + '|' + r.item] = M[r.store + '|' + r.item] || { date: ds.start === ds.end ? ds.start : `${ds.start} → ${ds.end}`, item: r.item, branch: r.store, guests: 0 }); x.guests += r.qty || 0; });
-        const rows = Object.values(M); if (!rows.length) return deckView(ds);
+        const rows = Object.values(M); if (!rows.length) return h('div', { class: 'banner' }, 'This report has no 1/2M+ items.');
         const cols = [{ k: 'date', label: 'Date', l: 1 }, { k: 'item', label: 'Item', l: 1, cls: 'wrap' }, { k: 'branch', label: 'Branch', l: 1, cls: 'wrap' }, { k: 'guests', label: 'Guest count', fmt: num }];
         const search = h('input', { type: 'search', placeholder: 'Search branch or item…' }); const tbl = LM.table(cols, rows, { sort: 'guests' });
         const tot = (a) => `${num(a.reduce((t, x) => t + x.guests, 0))} guests`; const sum = h('span', { class: 'sub' }, tot(rows));
         search.oninput = () => { const q = search.value.toLowerCase(); const f = rows.filter((x) => (x.branch + ' ' + x.item).toLowerCase().includes(q)); tbl.redraw(f); sum.textContent = tot(f); };
         return h('div', {}, h('div', { class: 'tools' }, search, sum, h('button', { class: 'btn small', onclick: () => LM.csv(cols, rows, `half-million-plus-${ds.start}.csv`) }, 'Export CSV')), tbl,
           h('div', { class: 'sub', style: 'margin-top:6px' }, 'Items named “1/2M plus” from Data Items. Guest count = quantity sold (one guest per drink). The sales file gives item sales for the whole report period, not per day, so Date shows the period.'));
-      }
-      /* the report has no Half+ items: show the deck's Half+ cups per day, if it was uploaded for the same period */
-      function deckView(ds) {
-        const d = deckOf(ds); if (!d) return h('div', { class: 'banner' }, `This report has no 1/2M+ items. Upload the Sale Performance deck (.pptx) for ${ds.start} → ${ds.end} to see the Half+ cups per day.`);
-        const total = d.days.reduce((t, x) => t + x.cups, 0); const last = d.days.slice(-7); const rows = d.days.map((x) => ({ date: x.day, guests: x.cups }));
-        const cols = [{ k: 'date', label: 'Date', l: 1, fmt: dayLabel }, { k: 'guests', label: 'Guest count (Half+ cups)', fmt: num }];
-        const tile = (l, v, dd) => h('div', { class: 'card kpi' }, h('div', { class: 'l' }, l), h('div', { class: 'v' }, v), h('div', { class: 'd' }, dd));
-        return h('div', {}, h('div', { class: 'grid kpis' }, tile('Half+ cups redeemed', num(total), `${dayLabel(d.start)} – ${dayLabel(d.end)}`), tile('Average cups a day', num(last.reduce((t, x) => t + x.cups, 0) / last.length), `last ${last.length} days`), d.orders != null ? tile('Half+-only orders', num(d.orders), `taken out of the transactions${d.ordersShare ? ` (${(d.ordersShare * 100).toFixed(1)}%)` : ''}`) : null),
-          h('div', { class: 'tools' }, h('div', { class: 'spacer' }), h('button', { class: 'btn small', onclick: () => LM.csv(cols, rows, `half-million-plus-${ds.start}.csv`) }, 'Export CSV')), LM.table(cols, rows, { sort: 'date', dir: 1 }),
-          h('div', { class: 'sub', style: 'margin-top:6px' }, `From the Sale Performance deck (${d.fileName}), Half+ Subscription slide. One guest per cup. The deck gives the network total per day, not per branch or item.`));
       }
       function items(ds, c) {
         if (!c.items.length) return h('div', { class: 'banner' }, 'This report has no item data.');
@@ -316,8 +289,6 @@
         return h('div', { class: 'card' }, h('h3', {}, 'Uploaded sales reports'), h('table', { class: 't' }, h('thead', {}, h('tr', {}, ['Period', 'File', 'Uploaded', 'Rows', ''].map((t) => h('th', { class: 'l' }, t)))),
           h('tbody', {}, sets.map((s) => h('tr', {}, h('td', { class: 'l' }, `${s.start} → ${s.end}`), h('td', { class: 'l' }, s.fileName), h('td', { class: 'l' }, s.uploadedAt.slice(0, 16).replace('T', ' ')), h('td', { class: 'l' }, `${s.ty.length} / ${s.ly.length} / ${s.items.length}`),
             h('td', {}, LM.dlButton(s, () => download(s)), ' ', h('button', { class: 'btn small danger', onclick: async () => { if (await LM.ask(`Delete the report for ${s.start} → ${s.end}?`)) { await LM.db.del('datasets', s.id); reload(); } } }, 'Delete')))))),
-          decks.length ? h('h3', { style: 'margin-top:14px' }, 'Sale Performance decks (Half+)') : null, decks.length ? h('table', { class: 't' }, h('tbody', {}, decks.map((s) => h('tr', {}, h('td', { class: 'l' }, `${s.start} → ${s.end}`), h('td', { class: 'l' }, s.fileName), h('td', { class: 'l' }, s.uploadedAt.slice(0, 16).replace('T', ' ')), h('td', { class: 'l' }, `${s.days.length} days`),
-            h('td', {}, LM.dlButton(s), ' ', h('button', { class: 'btn small danger', onclick: async () => { if (await LM.ask(`Delete the Half+ figures for ${s.start} → ${s.end}?`)) { await LM.db.del('datasets', s.id); reload(); } } }, 'Delete')))))) : null,
           h('div', { class: 'sub', style: 'margin-top:6px' }, 'Download gives the original file for uploads from 20 Dec 2026 on. Older reports were not kept as files: for those, Download rebuilds an .xlsx from the rows read on upload (Data TY, Data LY, Data Items), without the other sheets or formatting.'));
       }
       /* rebuild an .xlsx from a saved report, in the layout the reader expects */
