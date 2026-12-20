@@ -8,7 +8,7 @@
        ADMINS, ACCESS_TEAM, ACCESS_AUD   optional, only when Cloudflare Access is used instead
      DEV_OPEN=1 switches the check off for local testing only. */
 
-const STORES = new Set(['datasets', 'templates', 'history']);
+const STORES = new Set(['datasets', 'templates', 'history', 'files']); // files = originals of uploaded files, in pieces; fetched only on download
 const WEEK_RE = /^\d{4}-\d\d-\d\d$/;
 const MAX_DATA = 1_900_000; // D1 rows hold at most 2 MB
 const WINDOW_WEEKS = 6;     // weeks of datasets sent to the browser besides each report type's latest one
@@ -78,7 +78,7 @@ const COLS = 'id, store, key, dept, type, week, start, end, file_name, uploaded_
 // so no single request has to carry megabytes through the Worker (the free plan allows 10 ms of CPU per request)
 const META = 'id, store, key, week, updated_at, size';
 async function loadIndex(env, week) {
-  if (week === 'all') return (await env.DB.prepare(`SELECT ${META} FROM records`).all()).results;
+  if (week === 'all') return (await env.DB.prepare(`SELECT ${META} FROM records WHERE store != 'files'`).all()).results;
   const from = new Date(Date.parse(week + 'T00:00:00Z') - WINDOW_WEEKS * 7 * 86400000).toISOString().slice(0, 10);
   const q = `SELECT ${META} FROM records WHERE store = 'templates'
     UNION SELECT ${META} FROM records WHERE store IN ('datasets','history') AND week <= ?1 AND week >= ?2
@@ -151,7 +151,7 @@ async function api(req, env, url) {
   if (path === '/load' && m === 'GET') { const week = url.searchParams.get('week'); if (!WEEK_RE.test(week || '')) return err(400, 'week=YYYY-MM-DD required'); return json({ records: await load(env, week) }); }
   if (path === '/index' && m === 'GET') { const week = url.searchParams.get('week'); if (week !== 'all' && !WEEK_RE.test(week || '')) return err(400, 'week=YYYY-MM-DD or all required'); return json({ records: await loadIndex(env, week) }); }
   if (path === '/recs' && m === 'GET') { const ids = (url.searchParams.get('ids') || '').split(',').map((x) => x.trim()).filter(Boolean); if (!ids.length || ids.length > 90) return err(400, '1–90 ids required'); return recs(env, ids); }
-  if (path === '/export' && m === 'GET') { const r = await env.DB.prepare(`SELECT ${COLS} FROM records`).all(); return json({ records: r.results }); }
+  if (path === '/export' && m === 'GET') { const r = await env.DB.prepare(`SELECT ${COLS} FROM records WHERE store != 'files'`).all(); return json({ records: r.results }); }
   // everything below changes data: administrators only
   if (!me.admin) return err(403, 'View only: your account is not allowed to change data.');
   if (path === '/rec' && m === 'PUT') {
