@@ -97,7 +97,7 @@
       }
 
       function uploads() {
-        return card('Uploaded shipment lists', LM.table([{ k: 'end', label: 'As of', l: 1 }, { k: 'fileName', label: 'File', l: 1 }, { k: 'n', label: 'Shipments', fmt: num }, { k: 'uploadedAt', label: 'Uploaded', l: 1, fmt: (v) => v.slice(0, 16).replace('T', ' ') }, { k: 'x', label: '', fmt: (v, r) => h('button', { class: 'btn small danger', onclick: async () => { if (await LM.ask(`Delete the shipment list as of ${r.end}?`)) { await LM.db.del('datasets', r.id); reload(); } } }, 'Delete') }], sets.map((s) => ({ ...s, n: s.data.rows.length })), { sort: 'end' }));
+        return card('Uploaded shipment lists', LM.table([{ k: 'end', label: 'As of', l: 1 }, { k: 'fileName', label: 'File', l: 1 }, { k: 'n', label: 'Shipments', fmt: num }, { k: 'uploadedAt', label: 'Uploaded', l: 1, fmt: (v) => v.slice(0, 16).replace('T', ' ') }, { k: 'x', label: '', fmt: (v, r) => h('span', { style: 'white-space:nowrap' }, LM.dlButton(r), ' ', h('button', { class: 'btn small danger', onclick: async () => { if (await LM.ask(`Delete the shipment list as of ${r.end}?`)) { await LM.db.del('datasets', r.id); reload(); } } }, 'Delete')) }], sets.map((s) => ({ ...s, n: s.data.rows.length })), { sort: 'end' }));
       }
       await reload();
     },

@@ -77,8 +77,14 @@
       else if (sameName) dup = { exact: false, dept: sameName.dept, name: sameName.fileName, at: sameName.uploadedAt };
     } catch (e) { /* storage unavailable: skip */ }
     LM._dup = dup;
+    LM._files = LM._files || new Map(); LM._files.set(hash, { name: file.name, type: file.type, buf }); if (LM._files.size > 8) LM._files.delete(LM._files.keys().next().value); // the original, kept until its report is saved (cloud-db.js)
     return { hash, name: file.name, size: file.size, dup };
   };
+  /* Download button for an uploaded report: the original file when the site kept it (uploads from 20 Dec 2026 on); otherwise `fallback` if given */
+  LM.dlButton = (rec, fallback) => h('button', { class: 'btn small', title: 'Download the uploaded file', onclick: async (e) => { const b = e.currentTarget; b.disabled = true;
+    try { const blob = LM.cloud && LM.cloud.file && rec.hash ? await LM.cloud.file(rec.hash) : null;
+      if (blob) await LM.saveFile(rec.fileName || 'upload', blob, blob.type); else if (fallback) fallback(); else LM.say('The original of this file was not kept: it was uploaded before 20 Dec 2026, when the site started keeping uploaded files. Files uploaded from now on can be downloaded here.'); }
+    catch (err) { LM.say('The file could not be downloaded: ' + err.message); } finally { b.disabled = false; } } }, 'Download');
   LM.readBinary = async (file) => { const buf = await file.arrayBuffer(); return { buf, ...(await LM._fileInfo(file, buf)) }; };
   LM.readFile = async (file) => {
     const buf = await file.arrayBuffer();
@@ -95,7 +101,7 @@
   LM.review = (opts) => {
     const ov = h('div', { class: 'overlay' });
     const dup = LM._dup; LM._dup = null;
-    const DEPT = { sales: 'Sales', wastage: 'Wastage', quality: 'Quality', procurement: 'Procurement', roasting: 'Roasting', warehouse: 'Warehouse', shipment: 'Shipment', bakery: 'Bakery factory', manualpunch: 'Manual punch', others: 'Real estate', briefs: 'Management briefs', mugstock: 'Mugs stock', headcount: 'Sales (headcount)' };
+    const DEPT = { sales: 'Sales', wastage: 'Wastage', quality: 'Quality', procurement: 'Procurement', roasting: 'Roasting', warehouse: 'Warehouse', shipment: 'Shipment', bakery: 'Bakery factory', manualpunch: 'Manual punch', discount: 'Discount report', others: 'Real estate', briefs: 'Management briefs', mugstock: 'Mugs stock', headcount: 'Sales (headcount)' };
     const dupIssue = dup ? { level: 'warn', msg: dup.exact ? `DUPLICATE FILE: you already sent this exact file on ${dup.at.slice(0, 10)} ${dup.at.slice(11, 16)} (as “${dup.name}”, ${DEPT[dup.dept] || dup.dept} tab). It contains nothing new; cancel unless you want to re-process it.` : `A file with the same name (“${dup.name}”) was uploaded on ${dup.at.slice(0, 10)} in the ${DEPT[dup.dept] || dup.dept} tab, but its contents are different. Check this is the newer version.` } : null;
     const render = (o) => {
       const issues = dupIssue ? [dupIssue, ...o.issues] : o.issues;
@@ -146,7 +152,7 @@
       const data = rows.slice();
       if (sk) data.sort((a, b) => { const x = a[sk], y = b[sk]; if (x == null) return 1; if (y == null) return -1; return (typeof x === 'string' ? x.localeCompare(y) : x - y) * dir; });
       const lim = o.limit || data.length;
-      body.replaceChildren(...data.slice(0, lim).map((r) => h('tr', {}, cols.map((c) => { const v = c.fmt ? c.fmt(r[c.k], r) : r[c.k]; return h('td', { class: (c.l ? 'l ' : '') + (c.cls || '') }, v); }))));
+      body.replaceChildren(...data.slice(0, lim).map((r) => h('tr', o.onRow ? { class: 'clickable', title: o.rowTitle || '', onclick: () => o.onRow(r) } : {}, cols.map((c) => { const v = c.fmt ? c.fmt(r[c.k], r) : r[c.k]; return h('td', { class: (c.l ? 'l ' : '') + (c.cls || '') }, v); }))));
       head.querySelectorAll('.arr').forEach((a) => (a.textContent = ''));
       const th = head.querySelector(`[data-k="${sk}"] .arr`); if (th) th.textContent = dir < 0 ? '▼' : '▲';
     };

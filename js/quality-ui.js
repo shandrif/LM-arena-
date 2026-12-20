@@ -13,7 +13,13 @@
     id: 'quality', label: 'Quality',
     async mount(panel) {
       let sets = [], sub = 'Complaints'; const sel = {}; // sel[type] = dataset id
-      const reload = async () => { sets = (await LM.db.all('datasets')).filter((d) => d.dept === 'quality'); draw(); };
+      const reload = async () => { sets = (await LM.db.all('datasets')).filter((d) => d.dept === 'quality'); draw(); loadCoo(); };
+      // the complaints trend uses every COO weekly update up to the chosen week (each covers only its last four weeks), not just the newest one
+      let allCoo = []; const upTo = () => (LM.week && LM.week.selected) || '9999-12-31';
+      const loadCoo = async () => { try { const isCoo = (d) => d && d.dept === 'quality' && d.type === 'coo';
+        const got = LM.cloud && LM.cloud.datasets ? await LM.cloud.datasets((m) => m.dept === 'quality' && m.type === 'coo') : (await (LM.dbRaw || LM.db).all('datasets')).filter(isCoo);
+        const fresh = got.filter((d) => isCoo(d) && (!d.week || d.week <= upTo())); const key = (a) => a.map((d) => d.id + d.uploadedAt).sort().join(); if (key(fresh) !== key(allCoo)) { allCoo = fresh; if (sub === 'Complaints' || sub === 'Overview') draw(); } } catch (e) { /* the newest update alone is still shown */ } };
+      const seriesAll = () => { const ids = new Set(sets.map((s) => s.id)); return Q.complaintSeries([...sets, ...allCoo.filter((s) => !ids.has(s.id))]); };
       const of = (t) => sets.filter((s) => s.type === t).sort((a, b) => (a.end < b.end ? 1 : a.end > b.end ? -1 : a.uploadedAt < b.uploadedAt ? 1 : -1));
       const cur = (t) => { const l = of(t); return l.find((s) => s.id === sel[t]) || l[0] || null; };
       const picker = (t) => { const l = of(t); return l.length > 1 ? h('select', { class: 'sel', onchange: (e) => { sel[t] = e.target.value; draw(); } }, l.map((s) => h('option', { value: s.id, selected: cur(t) && s.id === cur(t).id }, per(s)))) : null; };
@@ -69,7 +75,7 @@
 
       /* ---------- Overview ---------- */
       function overview() {
-        const series = Q.complaintSeries(sets); const wk = Object.values(series).filter((w) => w.qC != null).sort((a, b) => (a.end < b.end ? -1 : 1)); const last = wk[wk.length - 1], prev = wk[wk.length - 2];
+        const series = seriesAll(); const wk = Object.values(series).filter((w) => w.qC != null).sort((a, b) => (a.end < b.end ? -1 : 1)); const last = wk[wk.length - 1], prev = wk[wk.length - 2];
         const coo = cur('coo'), au = cur('audit'), vi = cur('visits');
         const ref = [last && last.end, coo && coo.end, au && au.end, vi && vi.end].filter(Boolean).sort().pop();
         const stale = (end) => (end && ref && (Date.parse(ref) - Date.parse(end)) / 86400000 > 7 ? h('span', { class: 'down' }, ` · ${Math.round((Date.parse(ref) - Date.parse(end)) / 86400000)} days behind the newest report`) : null);
@@ -84,7 +90,7 @@
 
       /* ---------- Complaints ---------- */
       function complaints() {
-        const series = Q.complaintSeries(sets); const wk = Object.values(series).sort((a, b) => (a.end < b.end ? -1 : 1)); if (!wk.length) return none('trend');
+        const series = seriesAll(); const wk = Object.values(series).sort((a, b) => (a.end < b.end ? -1 : 1)); if (!wk.length) return none('trend');
         wk.forEach((w, i) => { const p = wk[i - 1]; w.qWow = p && w.qR != null && p.qR != null ? w.qR - p.qR : null; w.oWow = p && w.oR != null && p.oR != null ? w.oR - p.oR : null; w.label = `${dayLabel(w.start)} – ${dayLabel(w.end)}`; });
         const q = wk.filter((w) => w.qC != null); const ytdC = LM.sum(q, 'qC'), ytdCust = LM.sum(q.filter((w) => w.cust), 'cust'), ytdC2 = LM.sum(q.filter((w) => w.cust), 'qC');
         const best = [...q].filter((w) => w.qR != null).sort((a, b) => a.qR - b.qR)[0], worst = [...q].filter((w) => w.qR != null).sort((a, b) => b.qR - a.qR)[0];
@@ -209,7 +215,7 @@
         const l = sets.slice().sort((a, b) => (a.uploadedAt < b.uploadedAt ? 1 : -1));
         return h('div', { class: 'card' }, h('h3', {}, 'Uploaded Quality reports'), h('table', { class: 't' }, h('thead', {}, h('tr', {}, ['Report', 'Period', 'File', 'Uploaded', ''].map((t) => h('th', { class: 'l' }, t)))),
           h('tbody', {}, l.map((s) => h('tr', {}, h('td', { class: 'l' }, T[s.type].label), h('td', { class: 'l' }, per(s)), h('td', { class: 'l' }, s.fileName), h('td', { class: 'l' }, s.uploadedAt.slice(0, 16).replace('T', ' ')),
-            h('td', {}, h('button', { class: 'btn small danger', onclick: async () => { if (await LM.ask(`Delete this ${T[s.type].label} (${per(s)})?`)) { await LM.db.del('datasets', s.id); reload(); } } }, 'Delete')))))));
+            h('td', {}, LM.dlButton(s), ' ', h('button', { class: 'btn small danger', onclick: async () => { if (await LM.ask(`Delete this ${T[s.type].label} (${per(s)})?`)) { await LM.db.del('datasets', s.id); reload(); } } }, 'Delete')))))));
       }
       await reload();
     },

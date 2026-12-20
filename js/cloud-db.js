@@ -44,12 +44,25 @@
     const meta = (store, rec) => ({ store, key: String(rec[KP(store)]), dept: rec.dept || null, type: rec.type || null, week: store === 'templates' ? null : rec.week || null, start: rec.start || null, end: rec.end || null, file_name: rec.fileName || null, uploaded_at: rec.uploadedAt || null });
     let chain = Promise.resolve(); const serial = (fn) => (chain = chain.then(fn, fn));
     const denied = () => { throw new Error('View only: your account is not allowed to change data.'); };
-    LM.cloud = { me, signOut: async () => { try { await call('/logout', { method: 'POST', body: '{}' }); } catch (e) { /* ignore */ } location.reload(); }, load, weeks: async () => (await call('/weeks')).weeks, async exportAll() { const records = await fetchAll('all'); const out = { datasets: [], templates: [], history: [] }; await pool(records, 8, async (r) => { try { const rec = await decode(r.data); if (r.week && !rec.week && r.store !== 'templates') rec.week = r.week; if (out[r.store]) out[r.store].push(rec); } catch (e) { /* skip unreadable */ } }); return out; }, clearWeek: (week) => call('/clear', { method: 'POST', body: JSON.stringify({ week }) }) };
+    /* originals of uploaded files: store "files", one row per piece of 1.4 MB (key = file hash.piece), never loaded with the weeks */
+    const PIECE = 1400000; const b64 = (u8) => { let t = ''; for (let i = 0; i < u8.length; i += 0x8000) t += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(t); };
+    async function keepFile(rec, f) { const u8 = new Uint8Array(f.buf); const n = Math.max(1, Math.ceil(u8.length / PIECE));
+      for (let i = 0; i < n; i++) await call('/rec', { method: 'PUT', body: JSON.stringify({ store: 'files', key: `${rec.hash}.${i}`, dept: rec.dept || null, type: f.type || null, file_name: f.name, uploaded_at: rec.uploadedAt || null, data: b64(u8.subarray(i * PIECE, (i + 1) * PIECE)) }) }); }
+    async function file(hash) { const parts = [];
+      for (let i = 0; ; i += 3) { const ids = [i, i + 1, i + 2].map((k) => idOf('files', `${hash}.${k}`)); const { records } = await call('/recs?ids=' + ids.map(encodeURIComponent).join(','));
+        ids.forEach((id) => { const r = records.find((x) => x.id === id); if (r) parts.push(Uint8Array.from(atob(r.data), (c) => c.charCodeAt(0))); }); if (records.length < 3) break; }
+      return parts.length ? new Blob(parts, { type: 'application/octet-stream' }) : null; }
+    /* every saved report matching `pick` (index fields: store, dept, type, week), from any week, not only the weeks this page loaded */
+    async function datasets(pick) { const idx = (await call('/index?week=all')).records.filter((r) => r.store === 'datasets' && pick(r)); const need = idx.filter((r) => { const k = known.get(r.id); return !(k && k.u === r.updated_at); }).map((r) => r.id); const b = []; for (let i = 0; i < need.length; i += 40) b.push(need.slice(i, i + 40));
+      await pool(b, 4, async (ids) => { const { records } = await call('/recs?ids=' + ids.map(encodeURIComponent).join(',')); records.forEach((r) => known.set(r.id, { u: r.updated_at, r })); });
+      const out = []; for (const m of idx) { const k = known.get(m.id); if (!k) continue; try { const rec = await decode(k.r.data); if (m.week && !rec.week) rec.week = m.week; out.push(rec); } catch (e) { /* skip unreadable */ } } return out; }
+    LM.cloud = { me, file, datasets, signOut: async () => { try { await call('/logout', { method: 'POST', body: '{}' }); } catch (e) { /* ignore */ } location.reload(); }, load, weeks: async () => (await call('/weeks')).weeks, async exportAll() { const records = await fetchAll('all'); const out = { datasets: [], templates: [], history: [] }; await pool(records, 8, async (r) => { try { const rec = await decode(r.data); if (r.week && !rec.week && r.store !== 'templates') rec.week = r.week; if (out[r.store]) out[r.store].push(rec); } catch (e) { /* skip unreadable */ } }); return out; }, clearWeek: (week) => call('/clear', { method: 'POST', body: JSON.stringify({ week }) }) };
     LM.sharedMode = true; LM.cloudMode = true; LM.viewOnly = !me.canWrite;
     LM.db = {
       all: async (s) => [...cache[s].values()],
       get: async (s, k) => cache[s].get(k),
-      put: async (s, v) => { if (!me.canWrite) denied(); cache[s].set(String(v[KP(s)]), v); await serial(async () => { await call('/rec', { method: 'PUT', body: JSON.stringify({ ...meta(s, v), data: await encode(v) }) }); await markStamp(); }); },
+      put: async (s, v) => { if (!me.canWrite) denied(); cache[s].set(String(v[KP(s)]), v); await serial(async () => { await call('/rec', { method: 'PUT', body: JSON.stringify({ ...meta(s, v), data: await encode(v) }) }); await markStamp(); });
+        const f = s === 'datasets' && v.hash && LM._files && LM._files.get(v.hash); if (f) { LM._files.delete(v.hash); serial(() => keepFile(v, f)).catch((e) => LM.toast && LM.toast('The original file could not be kept: ' + e.message)); } },
       del: async (s, k) => { if (!me.canWrite) denied(); cache[s].delete(String(k)); await serial(async () => { await call('/rec?id=' + encodeURIComponent(idOf(s, k)), { method: 'DELETE' }); await markStamp(); }); },
       clear: async (s) => { if (!me.canWrite) denied(); for (const k of [...cache[s].keys()]) await LM.db.del(s, k); },
     };

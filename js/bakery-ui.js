@@ -185,7 +185,7 @@
 
       /* ---------- Uploads ---------- */
       function uploads() {
-        return card('Uploaded bakery files', LM.table([{ k: 'kind', label: 'Type', l: 1 }, { k: 'end', label: 'As of', l: 1, fmt: dstr }, { k: 'fileName', label: 'File', l: 1 }, { k: 'uploadedAt', label: 'Uploaded', l: 1, fmt: (v) => v.slice(0, 16).replace('T', ' ') }, { k: 'x', label: '', fmt: (v, r) => h('button', { class: 'btn small danger', onclick: async () => { if (await LM.ask(`Delete the ${r.kind.toLowerCase()} as of ${r.end}?`)) { await LM.db.del('datasets', r.id); reload(); } } }, 'Delete') }], sets.map((s) => ({ ...s, kind: KIND_LABEL[kindOf(s)] })), { sort: 'end' }));
+        return card('Uploaded bakery files', LM.table([{ k: 'kind', label: 'Type', l: 1 }, { k: 'end', label: 'As of', l: 1, fmt: dstr }, { k: 'fileName', label: 'File', l: 1 }, { k: 'uploadedAt', label: 'Uploaded', l: 1, fmt: (v) => v.slice(0, 16).replace('T', ' ') }, { k: 'x', label: '', fmt: (v, r) => h('span', { style: 'white-space:nowrap' }, LM.dlButton(r), ' ', h('button', { class: 'btn small danger', onclick: async () => { if (await LM.ask(`Delete the ${r.kind.toLowerCase()} as of ${r.end}?`)) { await LM.db.del('datasets', r.id); reload(); } } }, 'Delete')) }], sets.map((s) => ({ ...s, kind: KIND_LABEL[kindOf(s)] })), { sort: 'end' }));
       }
       await reload();
     },
