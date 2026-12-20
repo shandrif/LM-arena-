@@ -23,6 +23,7 @@
 
       async function upload(file) {
         let rf; try { rf = await LM.readFile(file); } catch (e) { return LM.say(e.message); }
+        if (LM.hmPlus && LM.hmPlus.isFile(rf.wb)) return LM.say('This is the 1/2M+ Sales By Product file. Upload it in Sales → 1/2M+.');
         if (LM.mugdaily && LM.mugdaily.detect(rf.wb)) { sub = 'Mugs'; return mugsT.upload(file); } // the mugs sold file goes to Warehouse > Mugs
         const tpl = { dept: 'warehouse', ...((await LM.db.get('templates', 'warehouse')) || {}) }; const ov = {}; const run = () => WM.analyze(rf.wb, rf.name, ov, tpl, sets, rf.hash); let res = run();
         const info = () => { const d = res.ds && res.ds.data; return {
