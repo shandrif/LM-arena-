@@ -96,9 +96,9 @@
           h('p', { class: 'sub' }, 'Drop the Sales Performance Report (.xlsx) here, or use the Upload button.'),
           h('p', { class: 'sub' }, 'Expected sheets: Data TY (Day, Store, Net sales, Bills), Data LY (same, last year), Data Items (Store, Order type, Item group, Item, Qty, Net sales).')));
         const c = S.compute(ds);
-        const tabs = ['Days', 'Branches', 'Item groups', 'Items', 'Heat map', 'Sales by aggregators', 'Uploads'];
+        const tabs = ['Days', 'Branches', 'Item groups', 'Items', '1/2M+', 'Heat map', 'Sales by aggregators', 'Uploads'];
         const st = h('div', { class: 'subtabs' }, tabs.map((t) => h('button', { class: t === sub ? 'on' : '', onclick: () => { sub = t; draw(); } }, t)));
-        const v = { Overview: overview, Days: days, Branches: branches, 'Item groups': groups, Items: items, 'Heat map': heat, 'Sales by aggregators': aggView, Uploads: uploads }[sub](ds, c);
+        const v = { Overview: overview, Days: days, Branches: branches, 'Item groups': groups, Items: items, '1/2M+': hmPlus, 'Heat map': heat, 'Sales by aggregators': aggView, Uploads: uploads }[sub](ds, c);
         body.replaceChildren(h('div', { class: 'sub', style: 'margin-bottom:8px' }, `Report ${ds.start} → ${ds.end} · ${ds.fileName} · uploaded ${ds.uploadedAt.slice(0, 16).replace('T', ' ')}`), st, v);
       }
 
@@ -255,6 +255,17 @@
         const cols = [{ k: 'name', label: 'Item group', l: 1, cls: 'wrap' }, { k: 'sales', label: 'Net sales', fmt: num }, { k: 'qty', label: 'Quantity', fmt: num }, { k: 'share', label: 'Share', fmt: pct0 }, { k: 'cum', label: 'Cumulative', fmt: pct0 }];
         const el = h('div', {}, h('div', { class: 'card', style: 'margin-bottom:12px' }, h('div', { class: 'chart', id: 'c3' })), LM.table(cols, c.groups, { sort: 'sales' }));
         setTimeout(() => groupChart(el.querySelector('#c3'), c)); return el;
+      }
+      /* Half Million+ subscription items only, per branch and item. Data Items has no day, so the date is the report period. */
+      function hmPlus(ds) {
+        const M = {}; (ds.items || []).filter((r) => S.isHmPlus(r.item)).forEach((r) => { const x = (M[r.store + '|' + r.item] = M[r.store + '|' + r.item] || { date: ds.start === ds.end ? ds.start : `${ds.start} → ${ds.end}`, item: r.item, branch: r.store, guests: 0, sales: 0 }); x.guests += r.qty || 0; x.sales += r.sales || 0; });
+        const rows = Object.values(M); if (!rows.length) return h('div', { class: 'banner' }, 'This report has no 1/2M+ items.');
+        const cols = [{ k: 'date', label: 'Date', l: 1 }, { k: 'item', label: 'Item', l: 1, cls: 'wrap' }, { k: 'branch', label: 'Branch', l: 1, cls: 'wrap' }, { k: 'guests', label: 'Guest count', fmt: num }, { k: 'sales', label: 'Net sales', fmt: num }];
+        const search = h('input', { type: 'search', placeholder: 'Search branch or item…' }); const tbl = LM.table(cols, rows, { sort: 'sales' });
+        const tot = (a) => `${num(a.reduce((t, x) => t + x.guests, 0))} guests · SAR ${num(a.reduce((t, x) => t + x.sales, 0))}`; const sum = h('span', { class: 'sub' }, tot(rows));
+        search.oninput = () => { const q = search.value.toLowerCase(); const f = rows.filter((x) => (x.branch + ' ' + x.item).toLowerCase().includes(q)); tbl.redraw(f); sum.textContent = tot(f); };
+        return h('div', {}, h('div', { class: 'tools' }, search, sum, h('button', { class: 'btn small', onclick: () => LM.csv(cols, rows, `half-million-plus-${ds.start}.csv`) }, 'Export CSV')), tbl,
+          h('div', { class: 'sub', style: 'margin-top:6px' }, 'Items named “1/2M plus” from Data Items. Guest count = quantity sold (one guest per drink). The sales file gives item sales for the whole report period, not per day, so Date shows the period.'));
       }
       function items(ds, c) {
         if (!c.items.length) return h('div', { class: 'banner' }, 'This report has no item data.');

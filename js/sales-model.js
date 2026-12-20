@@ -300,5 +300,5 @@
     return { total, qty, avg: qty ? total / qty : null, share: allSales ? total / allSales : null, items, families, stores, storesSelling: stores.filter((x) => x.sales > 0).length };
   }
 
-  LM.sales = { WEEK: ['Sat', 'Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri'], spec, defaultTemplate, build, checks, compute, mugs, readSummaryTiles, branchKey, addYears, DOW };
+  LM.sales = { isHmPlus, WEEK: ['Sat', 'Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri'], spec, defaultTemplate, build, checks, compute, mugs, readSummaryTiles, branchKey, addYears, DOW };
 })(typeof window !== 'undefined' ? window : globalThis);
