@@ -288,7 +288,17 @@
       function uploads() {
         return h('div', { class: 'card' }, h('h3', {}, 'Uploaded sales reports'), h('table', { class: 't' }, h('thead', {}, h('tr', {}, ['Period', 'File', 'Uploaded', 'Rows', ''].map((t) => h('th', { class: 'l' }, t)))),
           h('tbody', {}, sets.map((s) => h('tr', {}, h('td', { class: 'l' }, `${s.start} → ${s.end}`), h('td', { class: 'l' }, s.fileName), h('td', { class: 'l' }, s.uploadedAt.slice(0, 16).replace('T', ' ')), h('td', { class: 'l' }, `${s.ty.length} / ${s.ly.length} / ${s.items.length}`),
-            h('td', {}, h('button', { class: 'btn small danger', onclick: async () => { if (await LM.ask(`Delete the report for ${s.start} → ${s.end}?`)) { await LM.db.del('datasets', s.id); reload(); } } }, 'Delete')))))));
+            h('td', {}, h('button', { class: 'btn small', title: 'An .xlsx with the rows read from this file: Data TY, Data LY and Data Items', onclick: () => download(s) }, 'Download'), ' ', h('button', { class: 'btn small danger', onclick: async () => { if (await LM.ask(`Delete the report for ${s.start} → ${s.end}?`)) { await LM.db.del('datasets', s.id); reload(); } } }, 'Delete')))))),
+          h('div', { class: 'sub', style: 'margin-top:6px' }, 'The original file is not kept. Download rebuilds it from the rows that were read on upload (Data TY, Data LY, Data Items), so it can be opened or uploaded again; other sheets and formatting of the original are not included.'));
+      }
+      /* rebuild an .xlsx from a saved report, in the layout the reader expects */
+      function download(s) {
+        const day = (d) => { const [y, m, dd] = d.split('-').map(Number); return new Date(y, m - 1, dd); };
+        const daily = (rows) => [['Day', 'Store', 'Net sales', 'Bills'], ...rows.map((r) => [day(r.day), r.store, r.sales, r.bills])];
+        const wb = XLSX.utils.book_new(); const add = (aoa, name) => XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa, { cellDates: true, dateNF: 'yyyy-mm-dd' }), name);
+        add(daily(s.ty), 'Data TY'); if (s.ly.length) add(daily(s.ly), 'Data LY');
+        if (s.items.length) add([['Store', 'Order type', 'Item group', 'Item', 'Qty', 'Net sales'], ...s.items.map((r) => [r.store, '', r.group, r.item, r.qty, r.sales])], 'Data Items'); // order type is not kept on upload
+        XLSX.writeFile(wb, String(s.fileName || `sales-${s.start}`).replace(/\.(xlsx|xlsm|xls)$/i, '') + '.xlsx');
       }
 
       await loadHc(); // also on the first draw, so the headcount is there after a refresh
