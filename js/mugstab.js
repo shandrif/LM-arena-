@@ -15,6 +15,7 @@
     /* ---- upload 1: mugs sold by store ---- */
     async function uploadSales(file) {
       let rf; try { rf = await LM.readFile(file); } catch (e) { return LM.say(e.message); }
+      if (LM.hmPlus && LM.hmPlus.isFile(rf.wb)) return LM.say('This is the 1/2M+ Sales By Product file. Upload it in Sales → 1/2M+.');
       if (!LM.mugdaily.detect(rf.wb)) return LM.say('This is not the mugs-sold report (Store / Accounting day / Item group / Item / Sold with item / Net sales / Number of items).');
       const res = LM.mugdaily.parse(rf.wb, rf.name, sales ? [sales] : [], rf.hash); const ds = res.ds;
       if (ds && !ds.hasStores) res.issues.push({ level: 'error', msg: 'This file has no Store column. Upload the mugs-sold report that is split by store.' });

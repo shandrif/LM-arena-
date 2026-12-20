@@ -11,17 +11,19 @@
       let aggs = (await LM.db.all('datasets')).filter((d) => d.dept === 'sales' && isAgg(d)).sort((a, b) => (a.end < b.end ? 1 : -1)); let curAgg = aggs[0] ? aggs[0].id : null;
       let cur = sets[0] ? sets[0].id : null; let sub = sets[0] || !aggs[0] ? 'Days' : 'Sales by aggregators';
       const template = async () => ({ ...S.defaultTemplate(), ...((await LM.db.get('templates', 'sales')) || {}) });
+      let hm = null; // the week's 1/2M+ Sales By Product file (dept sales, type hmplus)
       let hc = null; // headcount per store of the open week (optional)
       let allSales = []; // sales reports of every loaded week (a week only lists its own), for the Mugs “since previous upload” tile
       const wkOf = (d) => d.week || d.end || '';
       const loadHc = async () => { allSales = (await (LM.dbRaw || LM.db).all('datasets')).filter((d) => d && d.dept === 'sales'); hc = (await LM.db.all('datasets')).filter((d) => d.dept === 'headcount').sort((a, b) => (a.end < b.end ? 1 : a.end > b.end ? -1 : (a.uploadedAt < b.uploadedAt ? 1 : -1)))[0] || null; };
-      const reload = async () => { const allS = (await LM.db.all('datasets')).filter((d) => d.dept === 'sales'); sets = allS.filter((d) => !d.type && Array.isArray(d.ty)).sort((a, b) => (a.start < b.start ? 1 : -1)); aggs = allS.filter(isAgg).sort((a, b) => (a.end < b.end ? 1 : -1)); if (!aggs.find((x) => x.id === curAgg)) curAgg = aggs[0] ? aggs[0].id : null; await loadHc(); if (!sets.find((s) => s.id === cur)) cur = sets[0] ? sets[0].id : null; draw(); };
+      const reload = async () => { const allS = (await LM.db.all('datasets')).filter((d) => d.dept === 'sales'); sets = allS.filter((d) => !d.type && Array.isArray(d.ty)).sort((a, b) => (a.start < b.start ? 1 : -1)); aggs = allS.filter(isAgg).sort((a, b) => (a.end < b.end ? 1 : -1)); hm = allS.filter((d) => d.type === 'hmplus').sort((a, b) => (a.end < b.end ? 1 : -1))[0] || null; if (!aggs.find((x) => x.id === curAgg)) curAgg = aggs[0] ? aggs[0].id : null; await loadHc(); if (!sets.find((s) => s.id === cur)) cur = sets[0] ? sets[0].id : null; draw(); };
 
       /* ---------- upload ---------- */
       async function upload(file) {
         let rf;
         try { rf = await LM.readFile(file); } catch (e) { return LM.say(e.message); }
         if (LM.aggregator.detect(rf.wb)) return uploadAgg(rf);
+        if (LM.hmPlus && LM.hmPlus.isFile(rf.wb)) return uploadHm(rf);
         if (LM.mugdaily && LM.mugdaily.detect(rf.wb)) return LM.say('This is the mugs-sold report. Mugs are in the Warehouse tab: upload it in Warehouse → Mugs.');
         const tpl = await template();
         const ov = { sheets: {}, cols: {}, groupAliases: {} };
@@ -65,6 +67,13 @@
       }
 
       /* ---------- aggregator report (Sales by aggregators) ---------- */
+      function uploadHm(rf) {
+        const res = LM.hmPlus.analyze(rf.wb, rf.name, hm ? [hm] : [], rf.hash); const ds = res.ds; const R = ds ? ds.data.rows : [];
+        LM.review({ title: `Review before processing: ${rf.name}`, issues: res.issues, facts: ds ? [['Report', '1/2M+ Sales By Product'], ['Period', `${ds.start} → ${ds.end}`], ['Stores', num(new Set(R.map((x) => x.store)).size)], ['1/2M+ guests', num(R.reduce((t, x) => t + x.qty, 0))], ['Net sales (SAR)', num2(R.reduce((t, x) => t + x.sales, 0))]] : [['Report', 'Not recognised']],
+          approveLabel: hm ? 'Approve & replace this week’s 1/2M+ file' : 'Approve & process', onCancel: () => {},
+          onApprove: async () => { if (!ds || res.issues.some((i) => i.level === 'error')) throw new Error('Fix the errors first.'); if (hm) { await LM.db.put('history', { ...hm, id: LM.uid(), replacedAt: new Date().toISOString() }); await LM.db.del('datasets', hm.id); }
+            await LM.db.put('datasets', { id: LM.uid(), dept: 'sales', type: 'hmplus', start: ds.start, end: ds.end, fileName: rf.name, hash: rf.hash, uploadedAt: new Date().toISOString(), data: ds.data }); sub = '1/2M+'; LM.toast('1/2M+ file processed'); await reload(); } });
+      }
       function uploadAgg(rf) {
         const res = LM.aggregator.parse(rf.wb, rf.name, aggs, rf.hash); const ds = res.ds;
         const info = () => ({ title: `Review before processing: ${rf.name}`, facts: ds ? [['Report', 'Sales by aggregators'], ['Period', ds.start ? `${ds.start} → ${ds.end}` : '–'], ['Stores', num(new Set(ds.rows.map((r) => r.store)).size)], ['Aggregators', [...new Set(ds.rows.map((r) => r.source))].join(', ')], ['Orders', num(ds.totals.orders)], [`Value (${ds.currency})`, num(Math.round(ds.totals.value))]] : [['Report', 'Not recognised']], issues: res.issues,
@@ -185,10 +194,11 @@
           h('div', { class: 'sub', style: 'margin-top:6px' }, `Each cell = the store’s net sales on that date. “Avg / day” = its average over the days it had sales (zero-sales days are left out and shown as –). Green = best day, red = weakest day, per store.${key === 'ly' ? ' Last year shows the same calendar dates one year earlier.' : ''}`));
       }
       /* “Average daily sales per store” counts every store once for each day it had sales */
-      function compareCard(c) {
+      const compareCard = (c) => (hm ? h('div', {}, compareCard0(c), LM.hmPlus.apcCard(hm, c, kpi)) : compareCard0(c));
+      function compareCard0(c) {
         const k = c.k; const sd = { ty: { n: 0, sales: 0 }, ly: { n: 0, sales: 0 } }; c.stores.forEach((x) => { ['ty', 'ly'].forEach((y) => { sd[y].n += x[y].n; sd[y].sales += x[y].sales; }); }); const nd = k.matchedDays || 1; const partial = k.matchedDays < k.totalDays;
         const rows = [['Net sales (SAR)', k.sales, k.lySales, num], ['Transactions', k.bills, k.lyBills, num], ['Average check (SAR)', k.avg, k.lyAvg, num2], ['Branches trading', k.branches, k.lyBranches, num], ['Average sales per branch (SAR)', k.branches ? k.sales / k.branches : null, k.lyBranches ? k.lySales / k.lyBranches : null, num], ['Average daily sales (SAR)', c.days.length ? k.sales / c.days.length : null, c.lyDays.length ? k.lySales / c.lyDays.length : null, num], ['Average daily sales per store (SAR)', sd.ty.n ? sd.ty.sales / sd.ty.n : null, sd.ly.n ? sd.ly.sales / sd.ly.n : null, num], ['Average daily transactions', c.days.length ? k.bills / c.days.length : null, c.lyDays.length ? k.lyBills / c.lyDays.length : null, num]];
-        if (k.exHm) { rows[2][0] = 'APC with HM+ (SAR)'; rows.splice(3, 0, ['APC without HM+ (SAR)', k.exHm.avg, null, num2]); }
+        if (k.exHm && !hm) { rows[2][0] = 'APC with HM+ (SAR)'; rows.splice(3, 0, ['APC without HM+ (SAR)', k.exHm.avg, null, num2]); }
         // network staff figures: the stores that have a headcount, their average daily sales (and transactions) added up ÷ their staff added up
         const staff = hc ? Object.fromEntries(hc.data.rows.map((r) => [r.key, r.total])) : null; const ws = staff ? c.stores.filter((x) => staff[x.key] > 0 && x.ty.avg != null) : []; const staffN = ws.reduce((t, x) => t + staff[x.key], 0);
         if (staffN) rows.push(['Average daily sales per staff, network (SAR)', ws.reduce((t, x) => t + x.ty.avg, 0) / staffN, null, num], ['Average daily transactions per staff, network', ws.reduce((t, x) => t + (x.ty.billsAvg || 0), 0) / staffN, null, num2]);
@@ -196,7 +206,7 @@
           h('table', { class: 't' }, h('thead', {}, h('tr', {}, ['Metric', 'This year', 'Last year', 'Change', 'Change %'].map((t, i) => h('th', { class: i ? '' : 'l' }, t)))),
             h('tbody', {}, rows.map(([l, a, b, f]) => h('tr', {}, h('td', { class: 'l' }, l), h('td', {}, a == null ? '–' : f(a)), h('td', {}, b == null ? '–' : f(b)), h('td', {}, diff(a, b, f)), h('td', {}, a != null && b ? delta(a / b - 1) : '–'))))),
           sd.ty.n ? h('div', { class: 'sub', style: 'margin-top:6px' }, `Average daily sales per store = net sales of all stores ÷ store-days with sales (a store counts once for each day it sold; days without sales are left out). This year: SAR ${num(sd.ty.sales)} ÷ ${num(sd.ty.n)} store-days = SAR ${num(sd.ty.sales / sd.ty.n)}${sd.ly.n ? `. Last year (same dates): SAR ${num(sd.ly.sales)} ÷ ${num(sd.ly.n)} = SAR ${num(sd.ly.sales / sd.ly.n)}` : ''}.`) : null,
-          k.exHm ? h('div', { class: 'sub', style: 'margin-top:6px' }, `APC without HM+ = (net sales − HM+ sales) ÷ (transactions − HM+ items sold), the HM+ items being the “1/2M plus” subscription drinks in Data Items, each counted as one transaction. This year: SAR ${num(k.exHm.sales)} ÷ ${num(k.exHm.bills)} (${num(k.exHm.hmBills)} HM+ drinks, SAR ${num(k.exHm.hmSales)} left out). Last year has no item data.`) : null,
+          k.exHm && !hm ? h('div', { class: 'sub', style: 'margin-top:6px' }, `APC without HM+ = (net sales − HM+ sales) ÷ (transactions − HM+ items sold), the HM+ items being the “1/2M plus” subscription drinks in Data Items, each counted as one transaction. This year: SAR ${num(k.exHm.sales)} ÷ ${num(k.exHm.bills)} (${num(k.exHm.hmBills)} HM+ drinks, SAR ${num(k.exHm.hmSales)} left out). Last year has no item data.`) : null,
           staffN ? h('div', { class: 'sub', style: 'margin-top:6px' }, `Per staff, network = the ${ws.length} stores with a headcount: their average daily sales (or transactions) added up ÷ their ${num(staffN)} staff (all roles, headcount ${hc.data.period || hc.end}). Not shown for last year: there is no last-year headcount.`) : null,
           partial ? h('div', { class: 'sub', style: 'margin-top:6px' }, `Last-year data matches only ${k.matchedDays} of ${k.totalDays} days; on those matched days sales are ${k.mLySales ? delta(k.mSales / k.mLySales - 1) : '–'} and transactions ${k.mLyBills ? delta(k.mBills / k.mLyBills - 1) : '–'}.`) : null);
       }
@@ -258,6 +268,11 @@
       }
       /* Half Million+ subscription items only, per branch and item. Data Items has no day, so the date is the report period. */
       function hmPlus(ds) {
+        const up = LM.viewOnly ? null : h('div', { class: 'tools', style: 'margin-bottom:10px' }, LM.filePicker(upload, hm ? 'Replace 1/2M+ file' : 'Upload 1/2M+ Sales By Product', false, '.xlsx,.xls'), h('span', { class: 'sub' }, hm ? `${hm.fileName} · ${hm.start} → ${hm.end} · uploaded ${String(hm.uploadedAt).slice(0, 16).replace('T', ' ')}` : 'Upload the Sales By Product export of the “1/2M plus” items (by store and day) for this week; until then the figures below come from Data Items.'));
+        if (hm) return h('div', {}, up, LM.hmPlus.tab(hm, { kpi, card: (t, ...k) => h('div', { class: 'card', style: 'margin-bottom:12px' }, h('h3', {}, t), ...k), chartCard: (t, id, ht) => h('div', { class: 'card' }, h('h3', {}, t), h('div', { class: 'chart', id, style: ht ? `height:${ht}px` : '' })) }));
+        return h('div', {}, up, hmPlusItems(ds));
+      }
+      function hmPlusItems(ds) {
         const M = {}; (ds.items || []).filter((r) => S.isHmPlus(r.item)).forEach((r) => { const x = (M[r.store + '|' + r.item] = M[r.store + '|' + r.item] || { date: ds.start === ds.end ? ds.start : `${ds.start} → ${ds.end}`, item: r.item, branch: r.store, guests: 0 }); x.guests += r.qty || 0; });
         const rows = Object.values(M); if (!rows.length) return h('div', { class: 'banner' }, 'This report has no 1/2M+ items.');
         const cols = [{ k: 'date', label: 'Date', l: 1 }, { k: 'item', label: 'Item', l: 1, cls: 'wrap' }, { k: 'branch', label: 'Branch', l: 1, cls: 'wrap' }, { k: 'guests', label: 'Guest count', fmt: num }];
