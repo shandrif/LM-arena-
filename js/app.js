@@ -5,7 +5,7 @@
   const generic = (id, l) => LM.makeGenericDept(id, l, DRAFT);
   // tabs are placed side by side by topic; a thin divider separates the groups
   const base = [
-    LM.depts.sales, LM.depts.manualpunch, LM.depts.wastage, LM.depts.international, LM.depts.training, LM.depts.quality,
+    LM.depts.sales, LM.depts.discount, LM.depts.manualpunch, LM.depts.wastage, LM.depts.international, LM.depts.training, LM.depts.quality,
     LM.depts.procurement, LM.depts.warehouse, LM.depts.shipment,
     LM.depts.bakery, LM.depts.roasting,
     LM.depts.nep, LM.makeGenericDept('others', 'Real estate', null),
