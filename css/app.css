@@ -58,7 +58,7 @@ main { padding: 16px; max-width: 1400px; margin: 0 auto; }
 .two { grid-template-columns: 2fr 1fr; } .half { grid-template-columns: 1fr 1fr; }
 @media (max-width: 900px) { .two, .half { grid-template-columns: 1fr; } }
 .card h3 { margin: 0 0 8px; font-size: 14px; }
-.chart { position: relative; height: 280px; }
+.chart { position: relative; height: 280px; transition: height .25s ease; } /* a chart that needs more room grows smoothly instead of jumping */
 .findings { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
 .findings li { padding-left: 10px; border-left: 3px solid var(--accent); }
 .findings b { color: var(--accent); }

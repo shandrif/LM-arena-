@@ -97,7 +97,7 @@
 
   /* ---- banner: which tabs have nothing new for the chosen week ---- */
   W.attach = (panel, getTab) => {
-    let timer = null; let busy = false;
+    let timer = null; let busy = false; let keep = null; // the banner element last shown (kept across redraws so the page does not jump)
     const pretty = (t) => String(t).replace(/[-_]/g, ' ');
     async function run() {
       timer = null; if (busy || !W.ready) return; busy = true;
@@ -112,12 +112,13 @@
             text = here.size ? `Still missing this week: ${names.join(', ') || 'this tab’s file'}. (Last uploaded in week ${label(lastWk)}; open it from the Week box.)` : `Week ${label(W.selected)} is empty here: upload this week’s file${names.length > 1 ? 's' : ''} below. Last week’s ${names.length ? names.join(', ') : 'file'} ${names.length > 1 ? 'are' : 'is'} saved under week ${label(lastWk)}.`;
           }
         }
-        if (!text) { if (bar) bar.remove(); return; }
-        if (!bar) { bar = h('div', { class: 'banner wk-banner', style: 'margin-bottom:10px' }); panel.prepend(bar); }
+        if (!text) { if (bar) bar.remove(); keep = null; return; }
+        if (!bar) { bar = keep || h('div', { class: 'banner wk-banner', style: 'margin-bottom:10px' }); panel.prepend(bar); } keep = bar; keep.dataset.tab = tab;
         if (bar.textContent !== text) bar.textContent = text;
       } finally { busy = false; }
     }
     const schedule = () => { if (timer == null) timer = setTimeout(run, 60); };
-    new MutationObserver(schedule).observe(panel, { childList: true, subtree: true }); schedule(); W.recheck = schedule;
+    // a tab redraw replaces the panel's children, which removes the banner: put the same banner back at once (before the browser paints), then re-check its text
+    new MutationObserver(() => { if (keep && !keep.isConnected && keep.dataset.tab === getTab() && panel.firstChild) panel.prepend(keep); schedule(); }).observe(panel, { childList: true, subtree: true }); schedule(); W.recheck = schedule;
   };
 })();
