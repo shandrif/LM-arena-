@@ -147,17 +147,23 @@
       prev: prev ? { total: prev.total, netPct: prev.netPct, start: prev.start, end: prev.end } : null };
   }
 
-  /** Net sales per branch for [start,end] from stored Sales datasets (later uploads win per day). */
-  function salesNetFor(salesSets, start, end) {
+  /** Net sales per day and branch for [start,end] from stored Sales datasets (later uploads win per day): {day:{key:net}}. */
+  function salesDailyFor(salesSets, start, end) {
     const byDay = {};
     [...salesSets].sort((a, b) => (a.uploadedAt < b.uploadedAt ? -1 : 1)).forEach((s) => {
-      const cut = s.ty.filter((r) => r.day >= start && r.day <= end); const seenDays = new Set(cut.map((r) => r.day));
+      const cut = (s.ty || []).filter((r) => r.day >= start && r.day <= end); const seenDays = new Set(cut.map((r) => r.day));
       seenDays.forEach((d) => (byDay[d] = {})); cut.forEach((r) => { const k = LM.sales.branchKey(r.store); byDay[r.day][k] = (byDay[r.day][k] || 0) + r.sales; });
     });
+    return byDay;
+  }
+
+  /** Net sales per branch for [start,end] from stored Sales datasets (later uploads win per day). */
+  function salesNetFor(salesSets, start, end) {
+    const byDay = salesDailyFor(salesSets, start, end);
     const byBranch = {}; Object.values(byDay).forEach((m) => Object.entries(m).forEach(([k, v]) => (byBranch[k] = (byBranch[k] || 0) + v)));
     const need = daysBetween(start, end) + 1;
     return { byBranch, covered: Object.keys(byDay).length, days: need };
   }
 
-  LM.wastage = { spec, defaultTemplate, build, checks, compute, salesNetFor, branchKey, addDays, resolver };
+  LM.wastage = { spec, defaultTemplate, build, checks, compute, salesNetFor, salesDailyFor, branchKey, addDays, resolver };
 })(typeof window !== 'undefined' ? window : globalThis);

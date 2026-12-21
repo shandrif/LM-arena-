@@ -84,6 +84,8 @@
       const cat = new Map(D.byCat.map((c) => [c.name, 0])); const day = new Map(D.days.slice().sort().map((d) => [d, 0]));
       L.forEach((l) => { const c = D.items[l[0]].cat; cat.set(c, (cat.get(c) || 0) + l[5]); const d = D.days[l[4]]; day.set(d, (day.get(d) || 0) + l[5]); });
       const by = (m, k) => [...m.entries()].map(([name, v]) => ({ [k]: name, v, sh: tot ? v / tot : null, ps: b.net ? v / b.net : null }));
+      const SD = U.salesDaily ? U.salesDaily() : {}; const bk = LM.sales && LM.sales.branchKey ? LM.sales.branchKey(b.store) : null; const netOf = (d) => (SD[d] && bk && SD[d][bk] != null ? SD[d][bk] : null);
+      const dayRows = [...day.entries()].map(([date, v]) => { const n = netOf(date); return { date, v, net: n, ps: n ? v / n : null }; }); const noSales = dayRows.every((r) => r.net == null);
       const v2 = (v) => (+v).toLocaleString('en-US', { maximumFractionDigits: 2 });
       const ov = h('div', { class: 'overlay' }); const close = () => ov.remove(); ov.onclick = (e) => { if (e.target === ov) close(); };
       ov.append(h('div', { class: 'modal', style: 'width:min(1000px,100%)' }, h('div', { class: 'mh' }, h('h3', {}, b.store), h('div', { class: 'sub' }, `${b.storage} · ${ds.start} → ${ds.end}`)),
@@ -91,7 +93,7 @@
           h('div', { class: 'grid kpis' }, kpi('Waste', `${sar(b.value)} SAR`, `#${rank} of ${D.branches.length} by waste %`), kpi('Waste % of net sales', h('span', { style: red(b.pct) }, pc(b.pct)), `network ${pc(D.grand ? D.grand.pct : null)}`), kpi('Net sales', `${sar(b.net)} SAR`, ''), kpi('Write-off lines', num(L.length), `${new Set(L.map((l) => l[0])).size} items`)),
           h('div', { class: 'grid half', style: 'margin-bottom:12px' },
             card('By category', LM.table([{ k: 'name', label: 'Category', l: 1 }, { k: 'v', label: 'Waste (SAR)', fmt: v2 }, { k: 'sh', label: 'Share', fmt: (v) => pc(v, 1) }, { k: 'ps', label: '% of net sales', fmt: (v) => pc(v) }], by(cat, 'name'), { sort: null })),
-            card('By day', LM.table([{ k: 'date', label: 'Date', l: 1 }, { k: 'v', label: 'Waste (SAR)', fmt: v2 }, { k: 'sh', label: 'Share', fmt: (v) => pc(v, 1) }], by(day, 'date'), { sort: null }))),
+            card('By day', LM.table([{ k: 'date', label: 'Date', l: 1 }, { k: 'v', label: 'Waste (SAR)', fmt: v2 }, { k: 'net', label: 'Net sales (SAR)', fmt: sar }, { k: 'ps', label: 'Waste % of net sales', fmt: (v) => h('span', { style: red(v) }, pc(v)) }], dayRows, { sort: null }), noSales ? h('div', { class: 'sub', style: 'margin-top:6px' }, 'No daily sales for this store in the Sales tab for this week, so the daily % cannot be shown.') : null)),
           card('Items written off', itemTable(L))),
         h('div', { class: 'mf' }, h('div', { class: 'sub' }, Math.abs(tot - b.value) > 1 ? `The write-off lines add up to ${sar(tot)} SAR; By Branch says ${sar(b.value)} SAR.` : ''), h('div', { class: 'spacer' }), h('button', { class: 'btn primary', onclick: close }, 'Close'))));
       document.body.append(ov);
