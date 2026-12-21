@@ -13,6 +13,12 @@
       let sets = [], smp = [], smCur = null, cur = null, sub = 'Production';
       const yearOnly = (W) => { const y = W.length ? W[W.length - 1].year : null; return W.filter((w) => w.year === y); }; // show the latest year (2026) only
       const reload = async () => { const all = (await LM.db.all('datasets')).filter((d) => d.dept === 'roasting'); smp = all.filter((d) => d.type === 'samples').sort((a, b) => (a.end < b.end ? 1 : -1)); if (!smp.find((s) => s.id === smCur)) smCur = smp[0] ? smp[0].id : null; sets = all.filter((d) => d.type !== 'samples').sort((a, b) => (a.end < b.end ? 1 : -1)); if (!sets.find((s) => s.id === cur)) cur = sets[0] ? sets[0].id : null; draw(); };
+      // warehouse reports of every week (packaging stock and its weekly use); the selected week's own report comes first
+      let whSets = null; const upTo = () => (LM.week && LM.week.selected) || '9999-12-31';
+      const loadWh = async () => { try { const mine = (await LM.db.all('datasets')).filter((d) => d.dept === 'warehouse');
+        const got = LM.cloud && LM.cloud.datasets ? await LM.cloud.datasets((m) => m.dept === 'warehouse') : (await (LM.dbRaw || LM.db).all('datasets')).filter((d) => d.dept === 'warehouse');
+        const ids = new Set(mine.map((d) => d.id)); const next = [...mine, ...got.filter((d) => !ids.has(d.id))]; const key = (a) => (a || []).map((d) => d.id + d.uploadedAt).sort().join();
+        if (key(next) !== key(whSets)) { whSets = next; if (sub === 'Packaging') draw(); } } catch (e) { if (!whSets) { whSets = (await LM.db.all('datasets')).filter((d) => d.dept === 'warehouse'); if (sub === 'Packaging') draw(); } } };
 
       async function uploadMany(files) { for (const f of [].concat(files)) await upload(f); }
       function upload(file) { return new Promise(async (resolve) => {
@@ -54,8 +60,8 @@
         const ds = sets.find((s) => s.id === cur);
         if (!ds && smp.length) { sub = 'Green bean samples'; return body.replaceChildren(h('div', { class: 'subtabs' }, ['Green bean samples', 'Uploads'].map((t) => h('button', { class: t === sub ? 'on' : '', onclick: () => { sub = t; draw(); } }, t))), sub === 'Uploads' ? uploads() : samples()); }
         if (!ds) return body.replaceChildren(h('div', { class: 'empty' }, h('h3', {}, 'No roasting report uploaded yet'), h('p', { class: 'sub' }, 'Drop the weekly “Coffee production batches & SOH” workbook (.xlsx). It should contain the Weekly production sheet and the dated stock-on-hand sheet.')));
-        const tabs = ['Production', 'Stock', 'Planning', ...(smp.length ? ['Green bean samples'] : []), 'Uploads'];
-        body.replaceChildren(h('div', { class: 'sub', style: 'margin-bottom:8px' }, `Report ${ds.end} · ${ds.fileName} · uploaded ${ds.uploadedAt.slice(0, 16).replace('T', ' ')}`), h('div', { class: 'subtabs' }, tabs.map((t) => h('button', { class: t === sub ? 'on' : '', onclick: () => { sub = t; draw(); } }, t))), { Overview: overview, Production: production, Stock: stock, Planning: planning, 'Green bean samples': samples, Uploads: uploads }[sub](ds));
+        const tabs = ['Production', 'Stock', 'Packaging', 'Planning', ...(smp.length ? ['Green bean samples'] : []), 'Uploads'];
+        body.replaceChildren(h('div', { class: 'sub', style: 'margin-bottom:8px' }, `Report ${ds.end} · ${ds.fileName} · uploaded ${ds.uploadedAt.slice(0, 16).replace('T', ' ')}`), h('div', { class: 'subtabs' }, tabs.map((t) => h('button', { class: t === sub ? 'on' : '', onclick: () => { sub = t; draw(); } }, t))), { Overview: overview, Production: production, Stock: stock, Packaging: packaging, Planning: planning, 'Green bean samples': samples, Uploads: uploads }[sub](ds));
       }
 
       /* ---------- alerts ---------- */
@@ -117,6 +123,26 @@
         setTimeout(() => { doh(el.querySelector('#c1'), barsG); doh(el.querySelector('#c2'), barsR); }); return el;
       }
 
+      /* bean packaging: stock from the Warehouse report, updates whenever the warehouse report is uploaded again */
+      function packaging() {
+        if (!whSets) return h('div', { class: 'sub' }, 'Loading the warehouse reports…');
+        const P = LM.roastPack.compute(whSets, upTo());
+        if (!P) return h('div', { class: 'banner' }, 'No warehouse report with an inventory count or item classification sheet yet. Upload the Warehouse report; this table fills from it.');
+        const srcTxt = P.src === 'count' ? 'inventory count' : 'item classification sheet (ABC)';
+        const cov = (v, r) => (v != null ? h('span', {}, cover(v), ' ', chip(v)) : r.noUse ? h('span', { class: 'sub' }, 'no use seen') : r.soh === 0 ? h('span', { class: 'down', style: 'font-weight:700' }, '0, out of stock') : h('span', { class: 'sub' }, '–'));
+        const rows = P.rows.map((r) => ({ ...r, sohTxt: r.soh }));
+        const cols = [{ k: 'group', label: 'Used for', l: 1 }, { k: 'item', label: 'Packaging item', l: 1, cls: 'wrap' }, { k: 'codes', label: 'Warehouse code', l: 1 }, { k: 'soh', label: 'SOH', fmt: (v, r) => (v == null ? h('span', { class: 'sub' }, 'not in report') : `${num(v)} ${r.unit}`) }, { k: 'perWeek', label: 'Use per week', fmt: (v, r) => (v == null ? '–' : `${num(v)} ${r.unit}`) }, { k: 'cover', label: 'Days of cover', fmt: cov }];
+        const low = P.rows.filter((r) => r.cover != null && r.cover < 14).length, zero = P.rows.filter((r) => r.soh === 0).length;
+        const notes = [];
+        if (P.stale) notes.push(h('div', { class: 'issue warn', style: 'margin-bottom:8px' }, h('div', { class: 'tag' }, 'Not updated'), h('div', {}, `Every packaging figure in the ${P.date} warehouse report is the same as in the ${P.stale} report, so the warehouse has not updated this stock since then.`)));
+        if (P.counts < 2) notes.push(h('div', { class: 'issue warn', style: 'margin-bottom:8px' }, h('div', { class: 'tag' }, 'Days of cover'), h('div', {}, `Days of cover needs at least two warehouse reports with different packaging stock, so the weekly use can be measured. So far every report has the same figures. It fills in by itself once the warehouse uploads updated stock.`)));
+        return h('div', {},
+          h('div', { class: 'sub', style: 'margin-bottom:8px' }, `Stock from the Warehouse report ${P.date} (${srcTxt}). Every time the warehouse report is uploaded again, this table updates. Use per week = drops in stock between warehouse counts (weeks with a delivery are left out). Days of cover = SOH ÷ daily use. Red under 7 days, amber under 14.`),
+          ...notes,
+          h('div', { class: 'grid kpis', style: 'margin-bottom:12px' }, kpi('Packaging items', num(P.rows.filter((r) => r.soh != null).length), `of ${P.rows.length} in the list`), kpi('Out of stock', num(zero), 'SOH is 0'), kpi('Under 14 days of cover', P.counts < 2 ? '–' : num(low), P.counts < 2 ? 'needs two warehouse counts' : ''), kpi('Stock as of', P.stale || P.date, P.stale ? `unchanged in ${P.date}` : srcTxt)),
+          h('div', { class: 'card' }, h('div', { class: 'tools' }, h('h3', { style: 'margin:0' }, 'Bean packaging stock'), h('div', { class: 'spacer' }), h('button', { class: 'btn small', onclick: () => LM.csv(cols.map((c) => ({ ...c, fmt: undefined })), rows, `roasting-packaging-${P.date}.csv`) }, 'Export CSV')), LM.table(cols, rows, { sort: null })));
+      }
+
       function planning(ds) {
         const d = ds.data; const req = d.required; const el = h('div', {});
         if (req) { el.append(h('div', { class: 'card', style: 'margin-bottom:12px' }, h('h3', {}, 'Required quantities (planning)'), req.lastUpdate ? h('div', { class: 'sub' }, `Last updated ${req.lastUpdate}${(Date.parse(ds.end) - Date.parse(req.lastUpdate)) / 86400000 > 30 ? ' – out of date' : ''}`) : null,
@@ -147,7 +173,7 @@
         return h('div', {}, smTbl, h('div', { class: 'card' }, h('h3', {}, 'Uploaded roasting reports'), h('table', { class: 't' }, h('thead', {}, h('tr', {}, ['Report date', 'File', 'Weeks', 'Uploaded', ''].map((t) => h('th', { class: 'l' }, t)))), h('tbody', {}, sets.map((s) => h('tr', {}, h('td', { class: 'l' }, s.end), h('td', { class: 'l' }, s.fileName), h('td', { class: 'l' }, s.data.weekly ? s.data.weekly.length : 0), h('td', { class: 'l' }, s.uploadedAt.slice(0, 16).replace('T', ' ')),
           h('td', {}, LM.dlButton(s), ' ', h('button', { class: 'btn small danger', onclick: async () => { if (await LM.ask(`Delete the report dated ${s.end}?`)) { await LM.db.del('datasets', s.id); reload(); } } }, 'Delete'))))))));
       }
-      await reload();
+      await reload(); loadWh();
     },
   };
 })();
