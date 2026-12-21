@@ -10,7 +10,8 @@
   LM.depts.roasting = {
     id: 'roasting', label: 'Roasting',
     async mount(panel) {
-      let sets = [], smp = [], smCur = null, cur = null, sub = 'Production', year = 'All';
+      let sets = [], smp = [], smCur = null, cur = null, sub = 'Production';
+      const yearOnly = (W) => { const y = W.length ? W[W.length - 1].year : null; return W.filter((w) => w.year === y); }; // show the latest year (2026) only
       const reload = async () => { const all = (await LM.db.all('datasets')).filter((d) => d.dept === 'roasting'); smp = all.filter((d) => d.type === 'samples').sort((a, b) => (a.end < b.end ? 1 : -1)); if (!smp.find((s) => s.id === smCur)) smCur = smp[0] ? smp[0].id : null; sets = all.filter((d) => d.type !== 'samples').sort((a, b) => (a.end < b.end ? 1 : -1)); if (!sets.find((s) => s.id === cur)) cur = sets[0] ? sets[0].id : null; draw(); };
 
       async function uploadMany(files) { for (const f of [].concat(files)) await upload(f); }
@@ -67,14 +68,14 @@
       }
 
       function overview(ds) {
-        const d = ds.data; const W = d.weekly || []; const last = W[W.length - 1], prev = W[W.length - 2]; const l4 = W.slice(-5, -1); const avg4 = l4.length ? l4.reduce((s, w) => s + w.tons, 0) / l4.length : null;
+        const d = ds.data; const W = yearOnly(d.weekly || []); const last = W[W.length - 1], prev = W[W.length - 2]; const l4 = W.slice(-5, -1); const avg4 = l4.length ? l4.reduce((s, w) => s + w.tons, 0) / l4.length : null;
         const yr = last ? last.year : null; const ytd = W.filter((w) => w.year === yr); const ly = W.filter((w) => w.year === yr - 1 && w.no <= (last ? last.no : 0)); const sumT = (a) => a.reduce((s, w) => s + (w.tons || 0), 0);
         const A = alerts(d); const grid = h('div', { class: 'grid kpis' });
         if (last) grid.append(kpi('Latest week roasted', f1(last.tons) + ' t', `week ${last.no}, ${last.year} (ends ${last.end})${prev ? ' · ' + dlt(last.tons, prev.tons) + ' t vs prev' : ''}`), kpi('Utilization', f1(last.util) + '%', `capacity ${f1(last.cap)} t${prev ? ' · ' + dlt(last.util, prev.util) + ' pts vs prev' : ''}`), kpi('Rejected batches', last.rej == null ? '–' : last.rej, `${ytd.reduce((s, w) => s + (w.rej || 0), 0)} so far in ${yr}`), kpi('Last 4 weeks avg', f1(avg4) + ' t', avg4 != null ? `${dlt(last.tons, avg4)} t latest vs avg` : ''), kpi(`${yr} to date`, f1(sumT(ytd)) + ' t', ly.length ? `${dlt(sumT(ytd), sumT(ly), 0)} t vs same weeks ${yr - 1} (${f1(sumT(ly))} t)` : ''));
         const el = h('div', {}, grid,
           h('div', { class: 'card', style: 'margin-bottom:12px' }, h('h3', {}, `Stock alerts${d.soh ? ' (as of ' + d.soh.date + ')' : ''}`), A.length ? A.map((a) => h('div', { class: 'issue ' + (a.lvl === 'error' ? 'error' : 'warn') }, h('div', { class: 'tag' }, a.lvl === 'error' ? 'Under 7d' : 'Watch'), h('div', {}, a.text, a.pipe ? h('div', { class: 'sub' }, 'Pipeline: ' + a.pipe) : null))) : h('span', { class: 'sub' }, d.soh ? 'Every line with a target has at least 14 days of cover.' : 'No stock sheet in this upload.')),
-          h('div', { class: 'card' }, h('h3', {}, 'Weekly roasted tons and utilization (last 26 weeks)'), h('div', { class: 'chart', id: 'c1' })));
-        setTimeout(() => prodChart(el.querySelector('#c1'), W.slice(-26))); return el;
+          h('div', { class: 'card' }, h('h3', {}, `Weekly roasted tons and utilization (${W.length ? W[0].year : ''})`), h('div', { class: 'chart', id: 'c1' })));
+        setTimeout(() => prodChart(el.querySelector('#c1'), W)); return el;
       }
       function prodChart(host, W) {
         LM.chart(host, { data: { labels: W.map((w) => `${w.no}${w.year !== W[W.length - 1].year ? "'" + String(w.year).slice(2) : ''}`), datasets: [{ type: 'bar', label: 'Roasted (t)', data: W.map((w) => w.tons), backgroundColor: LM.css('--accent'), yAxisID: 'y' }, { type: 'line', label: 'Utilization %', data: W.map((w) => w.util), borderColor: '#2c7a7b', backgroundColor: '#2c7a7b', tension: 0, pointRadius: 2, yAxisID: 'y1' }] },
@@ -82,16 +83,15 @@
       }
 
       function production(ds) {
-        const W = ds.data.weekly || []; if (!W.length) return h('div', { class: 'banner' }, 'No weekly production table in this report.');
-        const years = [...new Set(W.map((w) => w.year))]; const S = year === 'All' ? W : W.filter((w) => w.year === +year); const tons = S.reduce((s, w) => s + (w.tons || 0), 0); const best = [...S].sort((a, b) => b.tons - a.tons)[0];
+        const W = yearOnly(ds.data.weekly || []); if (!W.length) return h('div', { class: 'banner' }, 'No weekly production table in this report.');
+        const S = W; const tons = S.reduce((s, w) => s + (w.tons || 0), 0); const best = [...S].sort((a, b) => b.tons - a.tons)[0];
         const cols = [{ k: 'year', label: 'Year' }, { k: 'no', label: 'Week' }, { k: 'end', label: 'Week ends', l: 1 }, { k: 'tons', label: 'Roasted (t)', fmt: (v) => f1(v) }, { k: 'cap', label: 'Capacity (t)', fmt: (v) => f1(v) }, { k: 'util', label: 'Utilization %', fmt: (v) => f1(v) }, { k: 'rej', label: 'Rejected batches', fmt: (v) => (v == null ? '–' : v) }];
-        const el = h('div', {}, h('div', { class: 'tools' }, h('select', { class: 'sel', onchange: (e) => { year = e.target.value; draw(); } }, ['All', ...years].map((y) => h('option', { selected: String(y) === String(year) }, y))), h('span', { class: 'sub' }, 'Utilization = roasted ÷ capacity (capacity changes week to week in the file).')),
+        const el = h('div', {}, h('div', { class: 'tools' }, h('b', {}, String(W[0].year)), h('span', { class: 'sub' }, 'Utilization = roasted ÷ capacity (capacity changes week to week in the file).')),
           h('div', { class: 'grid kpis' }, kpi('Roasted', f1(tons) + ' t', `${S.length} weeks`), kpi('Average per week', f1(tons / S.length) + ' t', ''), kpi('Average utilization', f1(S.reduce((s, w) => s + (w.util || 0), 0) / S.length) + '%', ''), kpi('Rejected batches', S.reduce((s, w) => s + (w.rej || 0), 0), `${S.filter((w) => w.rej > 0).length} weeks with a rejection`), kpi('Best week', best ? f1(best.tons) + ' t' : '–', best ? `week ${best.no}, ${best.year}` : '')),
           h('div', { class: 'card', style: 'margin-bottom:12px' }, h('h3', {}, 'Roasted tons and utilization'), h('div', { class: 'chart', id: 'c1' })),
-          h('div', { class: 'grid half', style: 'margin-bottom:12px' }, h('div', { class: 'card' }, h('h3', {}, 'Year on year: tons by week number'), h('div', { class: 'chart', id: 'c2' })), h('div', { class: 'card' }, h('h3', {}, 'Rejected batches'), h('div', { class: 'chart', id: 'c3' }))),
+          h('div', { class: 'card', style: 'margin-bottom:12px' }, h('h3', {}, 'Rejected batches'), h('div', { class: 'chart', id: 'c3' })),
           LM.table(cols, S.slice().reverse(), { sort: null }));
-        setTimeout(() => { prodChart(el.querySelector('#c1'), S); const pal = ['#a9a29b', '#2c7a7b', '#7a4a2b']; LM.chart(el.querySelector('#c2'), { type: 'line', data: { labels: Array.from({ length: 52 }, (_, i) => i + 1), datasets: years.map((y, i) => ({ label: String(y), data: Array.from({ length: 52 }, (_, k) => { const w = W.find((x) => x.year === y && x.no === k + 1); return w ? w.tons : null; }), borderColor: pal[(i + pal.length - years.length) % pal.length], backgroundColor: pal[(i + pal.length - years.length) % pal.length], tension: 0, pointRadius: 1.5, spanGaps: false })) }, options: { plugins: { legend: { position: 'bottom' } } } });
-          LM.chart(el.querySelector('#c3'), { type: 'bar', data: { labels: S.map((w) => `${w.no}`), datasets: [{ data: S.map((w) => w.rej), backgroundColor: LM.css('--bad') }] }, options: { plugins: { legend: { display: false } }, scales: { y: { ticks: { precision: 0 } } } } }); }); return el;
+        setTimeout(() => { prodChart(el.querySelector('#c1'), S); LM.chart(el.querySelector('#c3'), { type: 'bar', data: { labels: S.map((w) => `${w.no}`), datasets: [{ data: S.map((w) => w.rej), backgroundColor: LM.css('--bad') }] }, options: { plugins: { legend: { display: false } }, scales: { y: { ticks: { precision: 0 } } } } }); }); return el;
       }
 
       function stock(ds) {
