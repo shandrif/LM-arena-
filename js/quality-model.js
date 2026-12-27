@@ -12,6 +12,7 @@
     wifi: { label: 'Branch WiFi status', hint: 'WIFI report' },
     tasting: { label: 'Beverage tasting', hint: 'Daily beverage quality checklist – all branches' },
     water: { label: 'Water & coffee TDS', hint: 'Water TDS, water pH, coffee TDS by branch' },
+    weekly: { label: 'QA weekly report', hint: 'Store grades, complaints log, findings, CCTV, Google reviews, HM London' },
   };
   const MON = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
   const pad = (n) => String(n).padStart(2, '0');
@@ -62,6 +63,7 @@
 
   /* ------------------------------------------------------------------ detection */
   function detect(wb) {
+    if (LM.qualityWeekly && LM.qualityWeekly.is(wb)) return 'weekly';
     const names = wb.SheetNames.map(norm);
     const hasText = (re, maxSheets = 3) => wb.SheetNames.slice(0, maxSheets).some((n) => rows(wb, n).slice(0, 60).some((r) => (r || []).some((v) => typeof v === 'string' && re.test(v))));
     const hdr = (re1, re2) => wb.SheetNames.slice(0, 3).some((n) => rows(wb, n).slice(0, 10).some((r) => (r || []).some((v) => re1.test(norm(v))) && (r || []).some((v) => re2.test(norm(v)))));
@@ -357,14 +359,14 @@
     else issues.push(I('info', `Week taken from the sheet name “${sn}”: ${per.start} → ${per.end}.`));
     return { issues, start: per && per.start, end: per && per.end, data: { rows: out, sheet: sn, std, hasGround: c.gs >= 0 } };
   }
-  const PARSERS = { trend: parseTrend, coo: parseCOO, audit: parseAudit, visits: parseVisits, wifi: parseWifi, tasting: parseTasting, water: parseWater };
+  const PARSERS = { trend: parseTrend, coo: parseCOO, audit: parseAudit, visits: parseVisits, wifi: parseWifi, tasting: parseTasting, water: parseWater, weekly: (wb, name, ov, sets) => LM.qualityWeekly.parse(wb, name, ov, sets) };
 
   /** Full pipeline for one file. ov.type forces a type. */
   function analyze(wb, name, ov, template, existing, hash, allSets) {
     ov = ov || {}; template = template || {}; existing = existing || [];
     const type = ov.type || detect(wb);
     if (!type) return { type: null, ds: null, issues: [I('error', 'This file was not recognised as one of the Quality reports (complaints trend, weekly update, factory audit, store visits, WiFi).', { type: 'type', id: 'type', options: Object.keys(TYPES), label: 'Treat this file as' })] };
-    const r = PARSERS[type](wb, name, ov); const issues = r.issues.slice();
+    const r = PARSERS[type](wb, name, ov, allSets); const issues = r.issues.slice();
     if (ov.type) issues.unshift(I('info', `Treated as: ${TYPES[type].label}.`));
     const ds = { type, start: r.start || null, end: r.end || null, data: r.data };
     // history-based checks

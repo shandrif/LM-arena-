@@ -17,6 +17,7 @@ Work in the **"weekly report"** cloud environment (it has `CLOUDFLARE_API_TOKEN`
 - Training: Training Department Report .xlsx (`training-report.js`), Weekly Summary Report deck (`training-summary.js`), older decks (`training-model.js`).
 - Wastage: branded Weekly Wastage Report .xlsx (`wastage-branded.js`) or the standard Waste Report (`wastage-model.js`).
 - Quality: COO update, store visits, trend, audit, beverage tasting, water & coffee TDS with ½M standards (`quality-model.js`).
+- Quality → Weekly report: QA "Weekly Report" workbook (`quality-weekly.js` reader, `quality-weekly-ui.js` screens): store grades, area managers, Log (complaints, findings, CCTV, Google reviews), HM London. Its heat maps are pictures, so ours are counted from the Log.
 - International: decks, London/Iraq workbooks (weekly or month-vs-month), event report PDF, daily NSO PDF (`international-*.js`).
 - NEP: plan .xlsx (`nep-model.js`) + NE Maintenance Report .pptx (`nep-maint.js`). Bakery factory: report, machines, risks, food safety, new-factory equipment plan (`bakery-model.js`).
 - Mugs live **only in Warehouse → Mugs**: warehouse SOH from the warehouse report + the "mugs sold by store" upload (`mugstab.js`, `mugsbystore.js`, `mugdaily.js`). No store stock anywhere.

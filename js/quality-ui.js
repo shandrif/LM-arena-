@@ -28,7 +28,7 @@
       async function uploadMany(files) { for (const f of files) await uploadOne(f); }
       function uploadOne(file) {
         return new Promise(async (resolve) => {
-          let rf; try { rf = await LM.readFile(file); } catch (e) { LM.say(e.message); return resolve(); }
+          let rf, photos = []; try { rf = await LM.readFile(file); if (LM.qualityWeekly.is(rf.wb)) photos = await LM.qualityWeekly.photos(LM._files.get(rf.hash).buf, rf.wb); } catch (e) { LM.say(e.message); return resolve(); }
           const tpl = { dept: 'quality', ...((await LM.db.get('templates', 'quality')) || {}) };
           const ov = {}; const run = () => Q.analyze(rf.wb, rf.name, ov, tpl, sets, rf.hash, sets);
           let res = run();
@@ -36,7 +36,7 @@
             const d = res.ds; if (!d) return [['Report type', 'Not recognised']];
             const f = [['Report type', T[res.type].label], ['Period', d.start ? per(d) : '–']];
             if (res.type === 'trend') f.push(['Weeks', d.data.weeks.length]); if (res.type === 'coo') f.push(['Critical issues', d.data.groups.reduce((s, g) => s + g.n, 0)], ['Complaint cases', d.data.cases.length]);
-            if (res.type === 'audit') f.push(['Score', p1(d.data.score)], ['Open items', d.data.ncs.length]); if (res.type === 'visits') f.push(['People', d.data.people.length]); if (res.type === 'wifi') f.push(['Branches', d.data.rows.length]); if (res.type === 'tasting') f.push(['Branches', d.data.rows.length], ['Drinks', d.data.products.length]); if (res.type === 'water') f.push(['Branches', d.data.rows.length]);
+            if (res.type === 'audit') f.push(['Score', p1(d.data.score)], ['Open items', d.data.ncs.length]); if (res.type === 'visits') f.push(['People', d.data.people.length]); if (res.type === 'wifi') f.push(['Branches', d.data.rows.length]); if (res.type === 'tasting') f.push(['Branches', d.data.rows.length], ['Drinks', d.data.products.length]); if (res.type === 'water') f.push(['Branches', d.data.rows.length]); if (res.type === 'weekly') f.push(['Stores', d.data.stores.length], ['Complaints', d.data.complaints.length], ['CCTV observations', d.data.cctv.length], ['Google branches', d.data.google ? d.data.google.branches.length : 0], ['Google complaints', d.data.google ? d.data.google.reviews.length : 0], ['Photos', photos.length]);
             return f;
           };
           const info = () => ({
@@ -46,7 +46,7 @@
             onCancel: () => resolve(),
             onApprove: async () => {
               if (!res.ds || res.issues.some((i) => i.level === 'error')) throw new Error('Fix the errors first.');
-              const d = res.ds; const old = sets.find((s) => s.type === res.type && s.start === d.start && s.end === d.end);
+              const d = res.ds; if (res.type === 'weekly') d.data.photos = photos; const old = sets.find((s) => s.type === res.type && s.start === d.start && s.end === d.end);
               if (old) { await LM.db.put('history', { ...old, id: LM.uid(), replacedAt: new Date().toISOString() }); await LM.db.del('datasets', old.id); }
               const rec = { id: LM.uid(), dept: 'quality', type: res.type, start: d.start, end: d.end, fileName: rf.name, hash: rf.hash, uploadedAt: new Date().toISOString(), data: d.data };
               await LM.db.put('datasets', rec);
@@ -58,7 +58,7 @@
           const dlg = LM.review(info());
         });
       }
-      const subFor = (t) => ({ trend: 'Complaints', coo: 'Inspections', audit: 'Factory audit', visits: 'Store visits', wifi: 'Uploads', tasting: 'Beverage tasting', water: 'Water & TDS' }[t]);
+      const subFor = (t) => ({ trend: 'Complaints', coo: 'Inspections', audit: 'Factory audit', visits: 'Store visits', wifi: 'Uploads', tasting: 'Beverage tasting', water: 'Water & TDS', weekly: 'Weekly report' }[t]);
 
       /* ---------- layout ---------- */
       const body = h('div');
@@ -68,8 +68,8 @@
         LM.dropZone(panel, uploadMany, true);
         if (!sets.length) return body.replaceChildren(h('div', { class: 'empty' }, h('h3', {}, 'No Quality reports uploaded yet'), h('p', { class: 'sub' }, 'Recognised reports:'),
           h('div', { style: 'display:inline-grid;gap:4px;text-align:left' }, Object.values(T).map((t) => h('div', {}, h('b', {}, t.label), ' – ', h('span', { class: 'sub' }, t.hint))))));
-        const tabs = ['Complaints', 'Inspections', 'Factory audit', 'Store visits', ...(cur('tasting') ? ['Beverage tasting'] : []), ...(cur('water') ? ['Water & TDS'] : []), 'Uploads'];
-        body.replaceChildren(h('div', { class: 'subtabs' }, tabs.map((t) => h('button', { class: t === sub ? 'on' : '', onclick: () => { sub = t; draw(); } }, t))), { Overview: overview, Complaints: complaints, Inspections: inspections, 'Factory audit': audit, 'Store visits': visits, WiFi: wifi, 'Beverage tasting': tasting, 'Water & TDS': water, Uploads: uploads }[sub]());
+        const tabs = ['Complaints', 'Inspections', ...(cur('weekly') ? ['Weekly report'] : []), 'Factory audit', 'Store visits', ...(cur('tasting') ? ['Beverage tasting'] : []), ...(cur('water') ? ['Water & TDS'] : []), 'Uploads'];
+        body.replaceChildren(h('div', { class: 'subtabs' }, tabs.map((t) => h('button', { class: t === sub ? 'on' : '', onclick: () => { sub = t; draw(); } }, t))), { Overview: overview, Complaints: complaints, Inspections: inspections, 'Factory audit': audit, 'Store visits': visits, WiFi: wifi, 'Beverage tasting': tasting, 'Water & TDS': water, 'Weekly report': weekly, Uploads: uploads }[sub]());
       }
       const none = (t) => h('div', { class: 'banner' }, `No ${T[t].label} uploaded yet (${T[t].hint}).`);
 
@@ -211,6 +211,7 @@
           if (gr.length) { const bins = {}; gr.forEach((r) => { const k = (Math.round(r.ground * 2) / 2).toFixed(1); bins[k] = (bins[k] || 0) + 1; }); const ks = Object.keys(bins).sort((a, b) => a - b); LM.chart(g1, { type: 'bar', data: { labels: ks, datasets: [{ label: 'Branches', data: ks.map((k) => bins[k]), backgroundColor: '#7a4a2b' }] }, options: { plugins: { legend: { display: false } }, scales: { y: { ticks: { precision: 0 } } } } }); } });
         return el;
       }
+      function weekly() { const s = cur('weekly'); return s ? LM.qualityWeekly.view(s, [picker('weekly'), h('span', { class: 'sub' }, `${per(s)} · ${s.fileName}`)], draw) : none('weekly'); }
       function uploads() {
         const l = sets.slice().sort((a, b) => (a.uploadedAt < b.uploadedAt ? 1 : -1));
         return h('div', { class: 'card' }, h('h3', {}, 'Uploaded Quality reports'), h('table', { class: 't' }, h('thead', {}, h('tr', {}, ['Report', 'Period', 'File', 'Uploaded', ''].map((t) => h('th', { class: 'l' }, t)))),
