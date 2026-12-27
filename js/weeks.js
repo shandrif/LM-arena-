@@ -70,7 +70,7 @@
   function fillControl() { if (!ctl) return; const sel = ctl.querySelector('select'); sel.replaceChildren(...W.list.map((x) => h('option', { value: x.week, selected: x.week === W.selected }, `${label(x.week)}${x.n ? ` · ${x.n} file${x.n > 1 ? 's' : ''}` : ' · empty'}`))); sel.value = W.selected; }
   W.control = () => {
     const sel = h('select', { class: 'sel', title: 'Choose the week to look at / upload into', onchange: (e) => W.select(e.target.value) });
-    ctl = h('div', { class: 'wkctl' }, h('span', { class: 'sub' }, 'Week'), sel, LM.viewOnly ? null : h('button', { class: 'btn small primary', title: 'Start the next week (empty). Earlier weeks stay saved and are never changed.', onclick: () => W.startNew() }, '＋ Add new week')); fillControl(); return ctl;
+    ctl = h('div', { class: 'wkctl' }, h('span', { class: 'sub' }, 'Week'), sel); fillControl(); return ctl;
   };
 
   /* ---- one-time: reports saved before weeks existed are put into a week the owner chooses ---- */

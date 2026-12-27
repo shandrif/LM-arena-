@@ -5,6 +5,7 @@ Work in the **"weekly report"** cloud environment (it has `CLOUDFLARE_API_TOKEN`
 
 ## How the app is built
 - Plain JS in `js/*.js` (one `*-model.js` reader + one `*-ui.js` screen per tab), `index.html` lists the scripts. `node tools/build.js` inlines everything into `dist/site/index.html`.
+- Page frame (`js/app.js`): department sidebar on the left (a scrolling strip on phones), week picker and "Menu" (new week, download, backup, restore, clear, sign out) on top. Colours, font and spacing are tokens at the top of `css/app.css`; wide tables scroll inside their card.
 - Cloudflare Worker `cloud/worker.js` + D1 database `aff37eef-f4c9-4b89-b028-1cb66ac4f622`, table `records`
   (id, store, key, dept, type, week, start, end, file_name, uploaded_at, size, data, updated_at, updated_by). id = `${store}-${key}`;
   store = `datasets` | `history` (replaced versions) | `templates` (key = dept). `data` = `'z'` + base64(gzip(JSON)) — `LM.codec.encode/decode`.

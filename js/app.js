@@ -22,18 +22,18 @@
   async function show(id) {
     active = id; location.hash = id; LM.killCharts();
     tabs.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.id === id));
-    if (LM.liquidTabs && tabs.dataset.liquid) LM.liquidTabs.move(tabs, tabs.querySelector('button.on')); // the water drop follows the chosen tab
+    const on = tabs.querySelector('button.on'); if (on) on.scrollIntoView({ block: 'nearest', inline: 'center' });
     panel.classList.remove('enter'); panel.replaceChildren(); void panel.offsetWidth; panel.classList.add('enter'); clearTimeout(show.t); show.t = setTimeout(() => panel.classList.remove('enter'), 700); // short rise on tab change only
     await depts.find((d) => d.id === id).mount(panel);
   }
   function renderTabs() {
-    tabs.querySelectorAll('button').forEach((b) => b.remove()); // keeps the water-drop layer of the tab bar
+    tabs.querySelectorAll('button').forEach((b) => b.remove());
     depts.forEach((d) => tabs.append(h('button', { 'data-id': d.id, class: (GROUP_END.includes(d.id) ? 'grp' : '') + (d.id === active ? ' on' : ''), onclick: () => show(d.id) }, d.label)));
     const admin = !(LM.viewOnly || (LM.snapshot && LM.snapshot.active));
-    if (admin && LM.customTabs) tabs.append(h('button', { class: 'addtab', title: 'Add a tab of your own', onclick: async () => { const r = await LM.customTabs.settings(LM.tabsNow(), null); if (r) await LM.customTabs.changed(r.id); } }, '＋ Add tab'));
+    if (admin && LM.customTabs) tabs.append(h('button', { class: 'addtab', title: 'Add a tab of your own', onclick: async () => { const r = await LM.customTabs.settings(LM.tabsNow(), null); if (r) await LM.customTabs.changed(r.id); } }, 'Add tab'));
   }
   LM.tabsNow = () => depts.map((d) => ({ id: d.id, label: d.label }));
-  if (LM.customTabs) LM.customTabs.changed = async (goId) => { await LM.customTabs.load(); depts = LM.customTabs.merge(base); renderTabs(); if (LM.liquidTabs && tabs.dataset.liquid) LM.liquidTabs.move(tabs, tabs.querySelector('button.on') || tabs.querySelector('button')); await show(depts.some((d) => d.id === goId) ? goId : 'sales'); };
+  if (LM.customTabs) LM.customTabs.changed = async (goId) => { await LM.customTabs.load(); depts = LM.customTabs.merge(base); renderTabs(); await show(depts.some((d) => d.id === goId) ? goId : 'sales'); };
 
   async function backup() {
     const b64 = (buf) => { let t = ''; const u = new Uint8Array(buf); for (let i = 0; i < u.length; i += 0x8000) t += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(t); };
@@ -71,25 +71,32 @@
     const status = h('div', { class: 'sub', style: 'margin-top:8px' });
     const wipe = async () => { await LM.snapshot.clearAll(); close(); LM.toast('Dashboard cleared. Upload the new week’s files.'); show(active); };
     ov.append(h('div', { class: 'modal', style: 'max-width:560px' }, h('div', { class: 'mh' }, h('h3', {}, 'Clear this week’s reports')), h('div', { class: 'mb' },
-      h('p', {}, `This removes the reports uploaded into the week ${LM.week && LM.week.selected ? LM.week.label(LM.week.selected) : 'you are in'}, in all tabs. Other weeks stay saved. To begin a new week without deleting anything, use “＋ New week” instead.`),
+      h('p', {}, `This removes the reports uploaded into the week ${LM.week && LM.week.selected ? LM.week.label(LM.week.selected) : 'you are in'}, in all tabs. Other weeks stay saved. To begin a new week without deleting anything, use “Add new week” in the menu instead.`),
       h('p', { class: 'sub' }, 'Kept: all other weeks, your Discussion points, and what the dashboard has learned about your file formats (so the same files still upload without questions). Not touched: your original files and any HTML copies you saved.'),
       window.LM_NO_DOWNLOADS ? null : h('button', { class: 'btn primary', onclick: async (e) => { e.target.disabled = true; try { await LM.snapshot.download(); saved = true; status.textContent = '✓ HTML copy saved to your downloads.'; } catch (er) { status.textContent = 'Could not save the copy: ' + er.message; } e.target.disabled = false; } }, '⬇ Save an HTML copy first'), status),
       h('div', { class: 'mf' }, h('div', { class: 'spacer' }), h('button', { class: 'btn', onclick: close }, 'Cancel'), h('button', { class: 'btn danger', onclick: async () => { if (!saved && !window.LM_NO_DOWNLOADS && !await LM.ask('You have not saved an HTML copy. Clear everything anyway?')) return; await wipe(); } }, 'Clear this week'))));
     document.body.append(ov);
   }
   const m = LM.snapshot.meta || {};
-  document.body.prepend(h('header', { class: 'top' },
-    h('div', { class: 'bar' }, h('span', { class: 'brand' }, 'Weekly Department Dashboard'), snap || !LM.week || !LM.week.ready ? null : LM.week.control(), h('div', { class: 'spacer' }),
-      LM.cloud && !snap ? h('button', { class: 'btn small', onclick: () => LM.cloud.signOut(), title: 'Sign out of this website' }, 'Sign out') : null,
-      snap ? null : view ? [...(window.LM_NO_DOWNLOADS ? [] : [h('button', { class: 'btn small', onclick: saveCopy, title: 'Save the whole dashboard with its data as one HTML file' }, '⬇ Download as HTML')])] : [...(window.LM_NO_DOWNLOADS ? [] : [h('button', { class: 'btn small', onclick: saveCopy, title: 'Save the whole dashboard with its data as one HTML file (read-only copy)' }, '⬇ Download as HTML')]), h('button', { class: 'btn small danger', onclick: clearDialog, title: 'Remove the reports of the week you are in (other weeks stay saved)' }, 'Clear this week'),
-        ...(window.LM_NO_DOWNLOADS ? [] : [h('button', { class: 'btn small', onclick: backup, title: 'Download all stored data as one file (to restore later)' }, 'Backup'), h('button', { class: 'btn small', onclick: () => rin.click() }, 'Restore'), rin])]),
+  if (document.fonts) await document.fonts.load('14px "Instrument Sans"').catch(() => {}); // charts measure their labels once, so the font has to be there first
+  const item = (label, title, onclick, cls) => h('button', { class: cls || '', title, onclick }, label);
+  const actions = [
+    snap || view || !LM.week || !LM.week.ready ? null : item('Add new week', 'Start the next week (empty). Earlier weeks stay saved and are never changed.', () => LM.week.startNew()),
+    snap || window.LM_NO_DOWNLOADS ? null : item('Download as HTML', 'Save the whole dashboard with its data as one HTML file' + (view ? '' : ' (read-only copy)'), saveCopy),
+    ...(snap || view || window.LM_NO_DOWNLOADS ? [] : [item('Backup', 'Download all stored data as one file (to restore later)', backup), item('Restore', 'Add the data of a backup file', () => rin.click())]),
+    snap || view ? null : item('Clear this week', 'Remove the reports of the week you are in (other weeks stay saved)', clearDialog, 'danger'),
+    LM.cloud && !snap ? item('Sign out', 'Sign out of this website', () => LM.cloud.signOut()) : null,
+  ].filter(Boolean);
+  const more = actions.length ? h('details', { class: 'more' }, h('summary', { class: 'btn' }, 'Menu'), h('div', { class: 'menu' }, actions)) : null;
+  if (more) document.addEventListener('click', (e) => { if (more.open && !(e.target.closest && e.target.closest('.more > summary'))) more.open = false; });
+  document.body.prepend(h('div', { class: 'app' }, h('div', { class: 'side' }, h('div', { class: 'side-in' }, h('div', { class: 'brand' }, 'Weekly Department Dashboard'), tabs)), h('div', { class: 'work' }, h('header', { class: 'top' },
+    h('div', { class: 'bar' }, snap || !LM.week || !LM.week.ready ? null : LM.week.control(), h('div', { class: 'spacer' }), more, rin),
     LM.notice ? h('div', { class: 'banner', style: 'margin:8px 16px;border-color:var(--bad)' }, LM.notice) : null,
     view && !LM.notice ? h('div', { class: 'banner', style: 'margin:8px 16px' }, 'Shared live dashboard · view only. The owner uploads the weekly files; you always see the latest data.') : null,
-    snap ? h('div', { class: 'banner', style: 'margin:8px 16px' }, `Saved copy · data up to ${m.latest || '–'} · saved ${(m.savedAt || '').slice(0, 16).replace('T', ' ')}. Read-only: uploads are switched off here. Open the live dashboard to add or change data.`) : null,
-    tabs), panel);
+    snap ? h('div', { class: 'banner', style: 'margin:8px 16px' }, `Saved copy · data up to ${m.latest || '–'} · saved ${(m.savedAt || '').slice(0, 16).replace('T', ' ')}. Read-only: uploads are switched off here. Open the live dashboard to add or change data.`) : null), panel)));
   if (LM.customTabs) { try { await LM.customTabs.load(); depts = LM.customTabs.merge(base); } catch (e) { /* no custom tabs */ } }
   if (!depts.some((d) => d.id === active)) active = 'sales';
-  renderTabs(); show(active); if (LM.liquidTabs) LM.liquidTabs.attach(tabs);
+  renderTabs(); show(active);
   if (LM.week && LM.week.migrateLegacy) setTimeout(() => LM.week.migrateLegacy().catch(() => {}), 400); // one-time: put reports saved before weeks existed into a week
   });
 })();
