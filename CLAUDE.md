@@ -21,6 +21,7 @@ Work in the **"weekly report"** cloud environment (it has `CLOUDFLARE_API_TOKEN`
 - International: decks, London/Iraq workbooks (weekly or month-vs-month), event report PDF, daily NSO PDF (`international-*.js`).
 - NEP: plan .xlsx (`nep-model.js`) + NE Maintenance Report .pptx (`nep-maint.js`). Bakery factory: report, machines, risks, food safety, new-factory equipment plan (`bakery-model.js`).
 - Mugs live **only in Warehouse → Mugs**: warehouse SOH from the warehouse report + the "mugs sold by store" upload (`mugstab.js`, `mugsbystore.js`, `mugdaily.js`). No store stock anywhere.
+- Manual punch: HTML dashboard or the Executive Summary deck (`manualpunch-model.js`). The deck's flagged-stores table can run over several slides; the speaker notes give each store's ROM and the full reasons.
 - Procurement: the "HM Procurement" workbook (Admin export: PRs, POs, by buyer, activity log in one file) or the two single files (`procurement-model.js`). One workbook saves a `po` and a `pr` record; Overview compares with the last earlier report of any week.
 - Procurement → Critical & overstock uses the warehouse inventory count, or the item classification (ABC) sheet when the count is absent, plus roasting cover.
 

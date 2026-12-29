@@ -66,7 +66,9 @@
 
   /* ---------- the PowerPoint “Executive Summary” (trend chart + flagged stores), checked against the last full report ---------- */
   const isDeck = (slides) => slides.some((sl) => /manual punch/i.test(sl.title || '') || sl.items.some((i) => i.kind === 'text' && /manual punch/i.test(i.text)));
-  function periodOf(label, year) { const m = /^([A-Za-z]{3})[a-z]*\.?\s*(\d{1,2})\s*[–—-]\s*(\d{1,2})$/.exec(String(label).trim()); if (!m) return null; const mi = MON.indexOf(m[1].toLowerCase()); return mi < 0 ? null : { start: iso(year, mi + 1, +m[2]), end: iso(year, mi + 1, +m[3]) }; }
+  // "Dec 20-26" or "Dec 27-Jan 2"; year = the year the period ends in, or (when the deck gives none) the one that puts it closest to today
+  function periodOf(label, year) { const m = /^([A-Za-z]{3})[a-z]*\.?\s*(\d{1,2})\s*[–—-]\s*(?:([A-Za-z]{3})[a-z]*\.?\s*)?(\d{1,2})$/.exec(String(label).trim()); if (!m) return null; const a = MON.indexOf(m[1].toLowerCase()), b = m[3] ? MON.indexOf(m[3].toLowerCase()) : a; if (a < 0 || b < 0) return null;
+    const now = new Date(), end = (y) => iso(y, b + 1, +m[4]); const y = year || [-1, 0, 1].map((k) => now.getUTCFullYear() + k).sort((p, q) => Math.abs(Date.parse(end(p)) - now) - Math.abs(Date.parse(end(q)) - now))[0]; return { start: iso(b < a ? y - 1 : y, a + 1, +m[2]), end: end(y) }; }
   const keyOf = (label) => { const t = String(label).trim().toLowerCase(); const m = /^([a-z]{3})[a-z]*\s*(\d{1,2})\s*[–—-]\s*(\d{1,2})$/.exec(t); return m ? `${m[1]}${m[2]}_${m[3]}` : t.slice(0, 3); };
   function analyzeDeck(slides, name, all, hash, ov) {
     ov = ov || {}; all = all || []; const issues = []; const T = (sl) => sl.items.filter((i) => i.kind === 'text'); const cl = (x) => String(x == null ? '' : x).replace(/\s+/g, ' ').trim();
@@ -75,18 +77,23 @@
     if (!ch) return { ds: null, issues: [I('error', 'The trend chart (manual punch % of total sales by period) was not found.')] };
     const se = ch.series.find((x) => /manual punch|%/i.test(x.name || '')) || ch.series[0];
     const prevFull = [...all].filter((e) => e.data && !e.data.kind && e.data.periods).sort((a, b) => (a.end < b.end ? 1 : -1))[0] || null;
-    const year = +((/(20\d\d)/.exec(name) || [])[1] || (prevFull ? prevFull.end.slice(0, 4) : new Date().getFullYear()));
+    const source = cl((slides.flatMap(T).find((t) => /^source\s*:/i.test(t.text.trim())) || {}).text || ''); const said = (/(20\d\d)/.exec(name) || [])[1] || (source.match(/\b20\d\d\b/g) || []).pop();
     const periods = ch.cats.map((c, i) => ({ key: keyOf(c), label: cl(c).replace(/(\d)-(\d)/, '$1-$2'), pct: se.values[i] == null ? null : +(+se.values[i]).toFixed(2), manual: null, total: null }));
-    const last = periods[periods.length - 1]; const per = ov.asOf && ov.asOf.date ? { start: ov.asOf.date, end: ov.asOf.date } : periodOf(last.label, year);
+    const last = periods[periods.length - 1]; const per = ov.asOf && ov.asOf.date ? { start: ov.asOf.date, end: ov.asOf.date } : periodOf(last.label, +said || null); const year = per ? +per.end.slice(0, 4) : new Date().getFullYear();
     if (!per) issues.push({ level: 'error', msg: `The latest period (“${last.label}”) has no readable dates. Enter the date the summary runs to.`, fix: { type: 'asOf', id: 'date', kind: 'date', label: 'Use this date' } });
     // headline figures: big value + its caption
     const callouts = []; slides.forEach((sl) => T(sl).filter((t) => /^(SAR\s*)?[\d.,]+\s*[KkMm%]?$/.test(t.text.trim()) && (t.fs || 0) >= 20).sort((a, b) => a.y - b.y).forEach((v) => { const lab = T(sl).filter((u) => u !== v && Math.abs(u.x - v.x) < 0.05 && u.y > v.y && u.y - v.y < 0.15).sort((a, b) => a.y - b.y)[0]; callouts.push({ value: v.text.trim(), label: lab ? cl(lab.text) : '' }); }));
-    // flagged stores table
-    const tb = slides.flatMap((sl) => sl.items.filter((i) => i.kind === 'table')).find((t) => /store/i.test(t.rows[0][0] || '') && t.rows[0].some((c) => /reason|action|status/i.test(c)));
-    const H = tb ? tb.rows[0].map((x) => cl(x).toLowerCase()) : []; const col = (re) => H.findIndex((x) => re.test(x));
-    const flagged = tb ? tb.rows.slice(1).filter((r) => cl(r[0])).map((r) => { const rc = cl(r[col(/rate/)] || ''); const m = /([\d.]+)\s*%\s*(?:→|->|to)\s*([\d.]+)\s*%/.exec(rc); return { store: cl(r[0]), rateText: rc, from: m ? +m[1] : null, to: m ? +m[2] : null, manual: col(/manual/) >= 0 ? Number(String(r[col(/manual/)]).replace(/[^\d.]/g, '')) || null : null, reason: cl(r[col(/reason/)] || ''), action: cl(r[col(/action/)] || ''), status: cl(r[col(/status/)] || '') }; }) : [];
-    if (!tb) issues.push(I('warn', 'No flagged-stores table (Store / Rate change / Reason / Action / Status) was found.'));
-    const titles = slides.map((sl) => cl(sl.title)).filter(Boolean); const source = cl((slides.flatMap(T).find((t) => /^source\s*:/i.test(t.text.trim())) || {}).text || '');
+    // flagged stores: the table may run over several slides. The speaker notes give each store's manager and the full text of reasons cut short on the slide (“… Full text: store (manager): reason / action | …”).
+    const tbs = slides.flatMap((sl) => sl.items.filter((i) => i.kind === 'table')).filter((t) => t.rows.length && /store/i.test(t.rows[0][0] || '') && t.rows[0].some((c) => /reason|action|status/i.test(c)));
+    const full = new Map(); slides.forEach((sl) => { const m = /full text:\s*([\s\S]*)$/i.exec(sl.notes || ''); if (m) m[1].split(' | ').forEach((p) => { const x = /^(.*?)\s*\(([^()]*)\):\s*([\s\S]*)$/.exec(cl(p)); if (x) full.set(x[1], { rom: x[2], text: x[3] }); }); });
+    const whole = (v, f, end) => { if (!f || !/…$|\.\.\.$/.test(v)) return v; const part = f.text.split(' / '); const w = end ? part[part.length - 1] : part.slice(0, -1).join(' / '); return w.startsWith(v.replace(/(…|\.\.\.)$/, '').trim()) ? w : v; };
+    const flagged = tbs.flatMap((tb) => { const H = tb.rows[0].map((x) => cl(x).toLowerCase()); const col = (re) => H.findIndex((x) => re.test(x)); return tb.rows.slice(1).filter((r) => cl(r[0])).map((r) => { const rc = cl(r[col(/rate/)] || ''); const m = /([\d.]+)\s*%\s*(?:→|->|to)\s*([\d.]+)\s*%/.exec(rc); const f = full.get(cl(r[0])); return { store: cl(r[0]), ...(f ? { rom: f.rom } : {}), rateText: rc, from: m ? +m[1] : null, to: m ? +m[2] : null, manual: col(/manual/) >= 0 ? Number(String(r[col(/manual/)]).replace(/[^\d.]/g, '')) || null : null, reason: whole(cl(r[col(/reason/)] || ''), f), action: whole(cl(r[col(/action/)] || ''), f, true), status: cl(r[col(/status/)] || '') }; }); });
+    if (!tbs.length) issues.push(I('warn', 'No flagged-stores table (Store / Rate change / Reason / Action / Status) was found.'));
+    const titles = [...new Set(slides.map((sl) => cl(sl.title).replace(/\s*\(\d+\/\d+\)$/, '')).filter(Boolean))]; const remarks = [...new Set(slides.map((sl) => cl(String(sl.notes || '').split(/full text:/i)[0])).filter(Boolean))];
+    const said1 = titles.map((t) => /(\d+) of (\d+) flagged stores/i.exec(t)).find(Boolean); const cut = flagged.filter((f) => /…$/.test(f.reason + '') || /…$/.test(f.action + '')).length;
+    if (said1 && +said1[2] !== flagged.length) issues.push(I('warn', `The title says ${said1[2]} flagged stores but the tables list ${flagged.length}.`)); else if (said1) issues.push(I('info', `All ${flagged.length} flagged stores named in the title were read${tbs.length > 1 ? ` (from ${tbs.length} slides)` : ''}.`));
+    if (said1) { const acted = flagged.filter((f) => !/no reply|open|progress|pending/i.test(f.status)).length; if (acted !== +said1[1]) issues.push(I('warn', `The title says ${said1[1]} stores have acted but the status column gives ${acted}.`)); }
+    if (cut) issues.push(I('info', `${cut} store(s) have a reason or action cut short on the slide, with no full text in the notes.`));
     // ---- checks against the deck itself and the last full report ----
     const pp = (x) => +(+x).toFixed(2);
     if (prevFull) { let same = 0; periods.forEach((p) => { const q = prevFull.data.periods.find((x) => x.label.toLowerCase().replace(/\s+/g, '') === p.label.toLowerCase().replace(/\s+/g, '')); if (q && p.pct != null) { same++; if (Math.abs(q.pct - p.pct) > 0.011) issues.push(I('warn', `${p.label}: the deck says ${p.pct}% but the full report to ${prevFull.end} says ${q.pct}%.`)); } }); if (same) issues.push(I('info', `${same} of the deck’s ${periods.length} periods were also in the full report to ${prevFull.end}; their rates were compared.`)); }
@@ -100,7 +107,7 @@
     if (!prevFull) issues.push(I('info', 'No earlier full report was found to compare with.'));
     issues.push(I('info', `This file is the executive summary: the trend (${periods.length} periods), ${callouts.length} headline figures and ${flagged.length} flagged stores are read. The full store-by-store figures are only in the HTML dashboard, so the Stores view shows the flagged stores.`));
     const all2 = all.filter((e) => e.end === (per && per.end)); all2.forEach((e) => issues.push(I('warn', e.hash === hash ? `This exact file was already uploaded (${e.end}).` : `A manual punch report to ${e.end} already exists. Approving replaces it (the old one is kept in history).`)));
-    return { ds: per ? { type: 'manualpunch', start: per.start, end: per.end, data: { kind: 'deck', title: titles[0] || 'Manual punch executive summary', titles, notes: [...titles.slice(1), ...callouts.map((c) => `${c.value} — ${c.label}`), source].filter(Boolean), periods, callouts, flagged, source, stores: [], html: null, mtd: null, comparedWith: prevFull ? prevFull.end : null } } : null, issues };
+    return { ds: per ? { type: 'manualpunch', start: per.start, end: per.end, data: { kind: 'deck', title: titles[0] || 'Manual punch executive summary', titles, notes: [...titles.slice(1), ...callouts.map((c) => `${c.value} — ${c.label}`), source].filter(Boolean), periods, callouts, flagged, source, remarks, stores: [], html: null, mtd: null, comparedWith: prevFull ? prevFull.end : null } } : null, issues };
   }
   LM.manualpunch = { detect, analyze, compute, analyzeDeck, isDeck };
 })(typeof window !== 'undefined' ? window : globalThis);
